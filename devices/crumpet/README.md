@@ -2,8 +2,9 @@
 
 Model C78MP8, MediaTek MT8167, `ro.product.device` = `crumpet`. Supported with Fire OS NS65751.
 
-- **Unlock and root**: the [crumpet bootchain tools][bootchain] (LK fastboot exploit via the action button and
-  micro-USB, then RAM-booted TWRP). No BROM exploit, no test-pad soldering. The installer's `--root-adb` mode
+- **Unlock and root**: the [crumpet bootchain tools][bootchain] (LK fastboot exploit via test pads and
+  micro-USB, then RAM-booted TWRP). No BROM exploit needed, but test pads require soldering or pogo pins.
+  The installer's `--root-adb` mode
   patches the active boot slot for root adb (USB and Wi-Fi tcp/5555) on stock Fire OS, SELinux enforcing.
 - **Install**: `INSTALL=ramdisk`. The root filesystem is squashfs on UBI (read-only), so `scripts/install-system.sh`
   cannot write `/system`. Instead, hassmic's init services are patched into the boot image ramdisk by
@@ -35,7 +36,9 @@ Besides the general [requirements](../../README.md#requirements):
 
 - An Echo Dot 3rd Gen Refresh (C78MP8), **not** the original 2018 model (`donut`, D9N29T) or the one with the
   clock (`doebrite`, 36EBT3).
-- A **micro-USB data cable**. The USB port is under the rubber base pad (peel it up). No soldering needed.
+- A **micro-USB data cable**. The USB port is under the rubber base pad (peel it up).
+- **Test pad access**: soldering wires or a pogo pin jig to the board's test pads for entering LK fastboot.
+  See the [bootchain repository][bootchain] for the pad locations and pinout.
 - The Echo's own **power adapter** (the Echo takes power from it, not from USB).
 - The [crumpet bootchain tools][bootchain]: clone the repository or download the latest
   `crumpet-twrp-fastboot.zip` from its [releases][releases].
@@ -53,9 +56,10 @@ The firmware libraries are pulled from the Echo itself after root (no separate O
 
 ### 1. Unlock, root, back up
 
-**Enter LK fastboot**: unplug the Echo from power, connect the micro-USB cable to your PC, hold the **action
-button** (the dot button on top), and plug the power cable in while holding. Release once your PC detects the
-Fastboot USB interface (`0BB4:0C01`).
+**Enter LK fastboot**: connect the test pads (see the [bootchain repository][bootchain] for pad locations),
+connect the micro-USB cable to your PC, and power the Echo on. The test pads put the SoC into download mode,
+where the bootchain tools exploit LK's fastboot. Your PC should detect the Fastboot USB interface
+(`0BB4:0C01`).
 
 From the [bootchain repository][bootchain]:
 
@@ -227,7 +231,7 @@ from `/system/hassmic/` (installed by `install-system.sh`), while crumpet's boot
 | Aspect | donut (D9N29T) | crumpet (C78MP8) |
 |---|---|---|
 | SoC | MT8516 (arm64 capable) | MT8167 (armv7 only) |
-| Unlock | kamakiri bootrom exploit, USB test pads, soldering | LK fastboot, action button, micro-USB |
+| Unlock | kamakiri bootrom exploit, USB test pads, soldering | LK fastboot, test pads (soldering or pogo pins), micro-USB |
 | Root filesystem | ext4 on eMMC, remountable rw | squashfs on UBI, read-only |
 | Install method | `install-system.sh` writes `/system` | boot ramdisk patch, scripts in `/data` |
 | Firmware file | NS65741, from FTVDB | NS65751, pulled from device |
