@@ -10,6 +10,12 @@
 BOOTCHAIN=https://github.com/razzamatazm/twrp-device-amazon-echo-mt8167
 NDK=toolchain/android-ndk-r21e
 NDK_URL=https://dl.google.com/android/repository/android-ndk-r21e-linux-x86_64.zip
+# The boot patcher is the bootchain repository's (tools/patch_hassmic_boot.py, Apache-2.0: not copied into this
+# repository).  This exact file of it, by commit and checksum, since it writes the boot partition; into toolchain/,
+# which is not in git.  Python's standard library only.
+PATCHER=toolchain/crumpet/patch_hassmic_boot.py
+PATCHER_URL=https://raw.githubusercontent.com/razzamatazm/twrp-device-amazon-echo-mt8167/d5f743bb7dc82d542502cda3e624a974e64f5a4e/tools/patch_hassmic_boot.py
+PATCHER_SHA256=30da668f564ec29deba78651452d2e25bae58c32b2d7138c1808dc5f7565e483
 
 STEPS="
 tools|Tools on this PC
@@ -21,8 +27,8 @@ deploy|Deploy and patch boot
 "
 ROOTED_SKIP="root"     # done on an Echo that is rooted already (scripts/setup.sh asks)
 NOTES=(
-    "adb over Wi-Fi is closed: scripts/adb-wifi.sh <echo-ip> (or debug access on the settings page, http://<echo-ip>:28931/) opens it for 30 min."
-    "Updates: git pull, then scripts/ota-push.sh <echo-ip>."
+    "adb over Wi-Fi is closed at every boot: debug access on the settings page (http://<echo-ip>:28931/) or Home Assistant's switch opens it for 30 min; USB adb always works."
+    "Updates: git pull, then scripts/deploy.sh over adb, push devices/crumpet/boot-*.sh again and reboot (no push updates on this model yet: $DDIR/README.md)."
     "More wake words, whisper or sound detection models: the settings page, http://<echo-ip>:28931/ → \"Download from Amazon\"."
     "Music Assistant, Bluetooth speaker: $DDIR/README.md"
 )
@@ -35,9 +41,22 @@ step_tools() {
     space_ahead 500
 }
 
+# The boot patcher, where step_deploy runs it from: there already and the file it has to be, or fetched and checked
+# (another version of it is never run: moved aside as the firmware files are, scripts/lib/setup.sh need_files).
+patcher_fetch() {
+    if [ -f $PATCHER ] && ! _good $PATCHER $PATCHER_SHA256; then
+        mv $PATCHER $PATCHER.wrong; warn "${PATCHER##*/} is not the file this setup knows (checksum); moved aside to $PATCHER.wrong"
+    fi
+    [ -f $PATCHER ] && { ok "boot patcher"; return 0; }
+    mkdir -p ${PATCHER%/*}
+    task "Downloading the boot patcher" sh -c 'curl -fsSL -o "$1.tmp" "$2" &&
+        [ "$(sha256sum < "$1.tmp" | cut -c1-64)" = "$3" ] && mv "$1.tmp" "$1"' - $PATCHER $PATCHER_URL $PATCHER_SHA256
+}
+
 step_files() {
     # crumpet needs no firmware file when the Echo is already rooted: the build links against its own /system (pulled
     # over adb by deploy.sh) or against stubs (make STUBS=1).  The firmware OTA is not publicly pinned yet.
+    patcher_fetch || return 1           # with a release build too: the last step needs it either way
     [ "$BUILD_MODE" = prebuilt ] && return 0
     if [ -x $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang ]; then ok "Android NDK r21e"; else
         mkdir -p toolchain
@@ -96,8 +115,18 @@ step_deploy() {
     local name ip tok
     wait_adb device || return 1
 
-    # deploy.sh pushes binaries, scripts, device.conf and hassmic.conf to /data/local/hassmic
+    # deploy.sh pushes binaries, scripts and device.conf to /data/local/hassmic
     task "Deploying hassmic" scripts/deploy.sh || return 1
+
+    # hassmic.conf is what both boot services look for (without it they do nothing: stock behaviour).  On the models
+    # that install to /system install-system.sh writes it; deploy.sh does not, so here.  Never over one that is there:
+    # it holds what the owner set (ARGS, PROTO, ADB_WIFI).  Decided by the Echo's word, as deploy.sh does, not by
+    # adb's exit status; no word at all (adb gone for a moment) is no answer, and then nothing is written.
+    task "Writing hassmic.conf" sh -c '
+        have=$(adb shell "[ -f /data/local/hassmic/hassmic.conf ] && echo HAVE || echo NONE" | tr -d "\r")
+        case "$have" in HAVE) echo "hassmic.conf is there: kept"; exit 0;; NONE) ;; *) echo "no answer from the Echo: $have"; exit 1;; esac
+        printf "ARGS=\"%s\"\n" "$1" > "$2/hassmic.conf" &&
+        adb push "$2/hassmic.conf" /data/local/hassmic/hassmic.conf' - "$DEFAULT_ARGS" "$OUT" || return 1
 
     # the boot-fw.sh and boot-sat.sh scripts that the patched boot ramdisk starts
     task "Pushing boot scripts" sh -c '
@@ -127,7 +156,8 @@ step_deploy() {
             ok "boot image already patched ($board_name)"
         else
             info "Active slot: ${suffix} (boot${suffix}, mtd${mtd_idx})"
-            task "Patching boot image" python3 devices/crumpet/patch_hassmic_boot.py \
+            patcher_fetch || return 1       # the Downloads step may have been skipped
+            task "Patching boot image" python3 $PATCHER \
                 --serial "$serial" --execute || return 1
         fi
     fi

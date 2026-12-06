@@ -143,19 +143,22 @@ scripts/wifi-join.sh                                          # prints the IP ad
 
 - **Do not reboot before step 4**: the Wi-Fi profile survives a reboot, but the lockdown does not until the
   boot services are installed.
-- Give the Echo a fixed address: a DHCP reservation, or once installed, one of its own on the settings page.
+- Give the Echo a fixed address with a DHCP reservation in your router (the settings page's own fixed address
+  is not available on this model yet, see "Boot scripts" below).
 
 ### 4. Patch the boot image for hassmic
 
 This patches the boot ramdisk to start hassmic automatically at every boot. Two init services are added:
-`hassmic_fw` (firewall, keeps INPUT ACCEPT against Amazon's periodic firewall reloads) and `hassmic_sat`
-(stops Alexa, starts the satellite with auto-restart).
+`hassmic_fw` (the egress lock of step 3 at every boot, kept up against Amazon's firewall reloads, and adb over
+Wi-Fi closed) and `hassmic_sat` (stops Alexa, starts the satellite with auto-restart).
 
-First, push the boot scripts that the init services will run:
+First, push the boot scripts that the init services will run, and write the configuration file both of them
+look for (without `hassmic.conf` they do nothing, and the Echo boots as stock; an existing one is kept):
 
 ```sh
-adb push boot-fw.sh boot-sat.sh /data/local/hassmic/
+adb push devices/crumpet/boot-fw.sh devices/crumpet/boot-sat.sh /data/local/hassmic/
 adb shell chmod 755 /data/local/hassmic/boot-fw.sh /data/local/hassmic/boot-sat.sh
+adb shell '[ -f /data/local/hassmic/hassmic.conf ] || echo "ARGS=\"\"" > /data/local/hassmic/hassmic.conf'
 ```
 
 Then patch the boot image. **Check which slot the Echo boots from first**:
@@ -187,8 +190,14 @@ adb reboot
 The Echo boots dark and silent. After about a minute, hassmic is running: the settings page is at
 `http://<echo-ip>:28931/`.
 
-**Back up `secrets/update.key`**, created by deploy.sh: it signs your updates and is how you get adb over
-Wi-Fi without Home Assistant (`scripts/adb-wifi.sh <echo-ip>`: 30 minutes).
+**adb over Wi-Fi is closed from this boot on.** The unlock's root adb asks for no key, so an open port 5555 is a
+root shell for everyone on your network. It opens for 30 minutes from the settings page (debug access) or with
+Home Assistant's switch; USB adb always works. For development, `ADB_WIFI=1` in
+`/data/local/hassmic/hassmic.conf` keeps it open.
+
+**Updates** go over adb: `git pull`, `DEVICE=crumpet scripts/deploy.sh`, push the two boot scripts again as
+above, reboot. Push updates (`scripts/ota-push.sh`) and `scripts/adb-wifi.sh` do not work on this model yet:
+both check a key that the other models keep on `/system`.
 
 ### 5. Adopt in Home Assistant
 
@@ -216,15 +225,21 @@ Assistant 2.10.9 or later it pairs automatically through Home Assistant.
 Crumpet's init services run from `/data/local/hassmic/` instead of `/system/hassmic/` (the system partition
 is read-only squashfs). Two scripts replace the functions of the full `main.sh`/`boot.sh`:
 
-- **`boot-fw.sh`**: sets `iptables -P INPUT ACCEPT` and `service.adb.tcp.port 5555`, then loops every 5
-  seconds to counteract Amazon's `firewall.sh` which periodically reloads rules with INPUT DROP.
-- **`boot-sat.sh`**: stops Alexa, starts avahi for mDNS, runs hassmic with auto-restart, and watches for
-  artifact install requests (`state/artifacts/request`), restart requests (`state/restart`), and reboot
-  requests (`state/reboot`).
+- **`boot-fw.sh`**: runs `lockdown.sh watch`, as donut's firewall service does: the egress lock (Amazon's
+  daemons reach local addresses only, the updaters nothing), inbound only on hassmic's ports, adb over Wi-Fi
+  closed unless asked for, every rule looked at again every 5 seconds because Amazon's `firewall.sh` reloads
+  its own.
+- **`boot-sat.sh`**: stops Alexa and the daemons that phone home, starts avahi for mDNS, runs hassmic with
+  auto-restart (`ARGS` and `PROTO` from `hassmic.conf`), and watches for artifact install requests
+  (`state/artifacts/request`), restart requests (`state/restart`), and reboot requests (`state/reboot`).
+  Every 10 seconds it also checks the firewall rules (and restarts `hassmic_fw` when they are wrong twice in a
+  row), stops Amazon's `wifisvc` once the Echo has an address (behind the lock its connectivity tests fail
+  and it tears the link down), and rotates `boot.log` at 1 MB.
 
 These are a subset of the full `main.sh` that donut uses. The difference is that donut's `main.sh` runs
 from `/system/hassmic/` (installed by `install-system.sh`), while crumpet's boot scripts run from `/data/`
-(deployed by `scripts/deploy.sh` and started by init services in the boot ramdisk).
+(pushed in step 4 and started by init services in the boot ramdisk). Not in the subset yet: push updates,
+the settings page's Wi-Fi switch and fixed address, plugins.
 
 ## Differences from donut
 
