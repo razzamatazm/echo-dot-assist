@@ -25,8 +25,9 @@ Model C78MP8, MediaTek MT8167, `ro.product.device` = `crumpet`. Supported with F
 
 Plan an evening. Step 1 is the risky one (persistent bootchain patch can brick without BROM recovery).
 
-> **The older the Echo's firmware, the likelier the unlock works.** Never let the Echo update: do not set it up
-> with the Alexa app, and keep it off Wi-Fi until the install puts it there.
+> **The Echo must be on the latest firmware.** The bootchain exploit targets the newest Fire OS build
+> (NS65751). Older firmware versions do not work. If your Echo is not up to date, set it up with the Alexa
+> app and let it update before starting.
 
 ### Requirements
 
