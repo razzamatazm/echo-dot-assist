@@ -27,7 +27,7 @@ deploy|Deploy and patch boot
 "
 ROOTED_SKIP="root"     # done on an Echo that is rooted already (scripts/setup.sh asks)
 NOTES=(
-    "adb over Wi-Fi is closed at every boot: debug access on the settings page (http://<echo-ip>:28931/) or Home Assistant's switch opens it for 30 min; USB adb always works."
+    "adb over Wi-Fi stays open on this model (ADB_WIFI=1 in /data/local/hassmic/hassmic.conf): it answers only the PC whose adb key the root-adb patch authorized. ADB_WIFI=0 closes it; debug access on the settings page (http://<echo-ip>:28931/) or Home Assistant's switch then opens it for 30 min."
     "Updates: git pull, then scripts/deploy.sh over adb, push devices/crumpet/boot-*.sh again and reboot (no push updates on this model yet: $DDIR/README.md)."
     "More wake words, whisper or sound detection models: the settings page, http://<echo-ip>:28931/ → \"Download from Amazon\"."
     "Music Assistant, Bluetooth speaker: $DDIR/README.md"
@@ -122,11 +122,21 @@ step_deploy() {
     # that install to /system install-system.sh writes it; deploy.sh does not, so here.  Never over one that is there:
     # it holds what the owner set (ARGS, PROTO, ADB_WIFI).  Decided by the Echo's word, as deploy.sh does, not by
     # adb's exit status; no word at all (adb gone for a moment) is no answer, and then nothing is written.
+    # ADB_WIFI=1 goes in with it: adb over Wi-Fi stays open on this model (why: boot-fw.sh).  One that is there and
+    # says nothing about ADB_WIFI gets the line too, as artifacts.sh adds its own: those are the Echos set up when
+    # the boot scripts still opened the port themselves, and they would lose their only way in at the next boot.
+    # Any ADB_WIFI line that is there, ADB_WIFI=0 too, is the owner's and stays.
     task "Writing hassmic.conf" sh -c '
-        have=$(adb shell "[ -f /data/local/hassmic/hassmic.conf ] && echo HAVE || echo NONE" | tr -d "\r")
-        case "$have" in HAVE) echo "hassmic.conf is there: kept"; exit 0;; NONE) ;; *) echo "no answer from the Echo: $have"; exit 1;; esac
-        printf "ARGS=\"%s\"\n" "$1" > "$2/hassmic.conf" &&
-        adb push "$2/hassmic.conf" /data/local/hassmic/hassmic.conf' - "$DEFAULT_ARGS" "$OUT" || return 1
+        C=/data/local/hassmic/hassmic.conf
+        have=$(adb shell "if [ ! -f $C ]; then echo NONE; elif grep -q \"^ADB_WIFI=\" $C; then echo HAVE; else { echo; echo ADB_WIFI=1; } >> $C && echo ADDED; fi" | tr -d "\r")
+        case "$have" in
+        HAVE)  echo "hassmic.conf is there: kept"; exit 0;;
+        ADDED) echo "hassmic.conf is there: kept, ADB_WIFI=1 added (it had no ADB_WIFI line; ADB_WIFI=0 closes adb over Wi-Fi)"; exit 0;;
+        NONE)  ;;
+        *)     echo "no answer from the Echo: $have"; exit 1;;
+        esac
+        printf "ARGS=\"%s\"\nADB_WIFI=1\n" "$1" > "$2/hassmic.conf" &&
+        adb push "$2/hassmic.conf" $C' - "$DEFAULT_ARGS" "$OUT" || return 1
 
     # the boot-fw.sh and boot-sat.sh scripts that the patched boot ramdisk starts
     task "Pushing boot scripts" sh -c '

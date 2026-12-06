@@ -149,8 +149,8 @@ scripts/wifi-join.sh                                          # prints the IP ad
 ### 4. Patch the boot image for hassmic
 
 This patches the boot ramdisk to start hassmic automatically at every boot. Two init services are added:
-`hassmic_fw` (the egress lock of step 3 at every boot, kept up against Amazon's firewall reloads, and adb over
-Wi-Fi closed) and `hassmic_sat` (stops Alexa, starts the satellite with auto-restart).
+`hassmic_fw` (the egress lock of step 3 at every boot, kept up against Amazon's firewall reloads, and the gate
+for adb over Wi-Fi) and `hassmic_sat` (stops Alexa, starts the satellite with auto-restart).
 
 First, push the boot scripts that the init services will run, and write the configuration file both of them
 look for (without `hassmic.conf` they do nothing, and the Echo boots as stock; an existing one is kept):
@@ -158,7 +158,7 @@ look for (without `hassmic.conf` they do nothing, and the Echo boots as stock; a
 ```sh
 adb push devices/crumpet/boot-fw.sh devices/crumpet/boot-sat.sh /data/local/hassmic/
 adb shell chmod 755 /data/local/hassmic/boot-fw.sh /data/local/hassmic/boot-sat.sh
-adb shell '[ -f /data/local/hassmic/hassmic.conf ] || echo "ARGS=\"\"" > /data/local/hassmic/hassmic.conf'
+adb shell '[ -f /data/local/hassmic/hassmic.conf ] || { echo "ARGS=\"\""; echo ADB_WIFI=1; } > /data/local/hassmic/hassmic.conf'
 ```
 
 Then patch the boot image. **Check which slot the Echo boots from first**:
@@ -190,14 +190,24 @@ adb reboot
 The Echo boots dark and silent. After about a minute, hassmic is running: the settings page is at
 `http://<echo-ip>:28931/`.
 
-**adb over Wi-Fi is closed from this boot on.** The unlock's root adb asks for no key, so an open port 5555 is a
-root shell for everyone on your network. It opens for 30 minutes from the settings page (debug access) or with
-Home Assistant's switch; USB adb always works. For development, `ADB_WIFI=1` in
-`/data/local/hassmic/hassmic.conf` keeps it open.
+**adb over Wi-Fi stays open on this model**: that is the `ADB_WIFI=1` line in `/data/local/hassmic/hassmic.conf`.
+The other models close it at every boot, because their root adb asks for no key. Here the bootchain's root adb
+keeps adb's key check and answers only the PC whose key it authorized when you ran `--root-adb`, and it is the
+one way in that does not depend on hassmic running: USB means getting at the port under the base again, and
+`scripts/adb-wifi.sh` does not work here (below). Keep that PC's adb key (`~/.android/adbkey`, unless you gave
+the installer another). To close it, set `ADB_WIFI=0`: the port is then shut at every boot and opens for 30
+minutes from the settings page (debug access) or with Home Assistant's switch.
 
 **Updates** go over adb: `git pull`, `DEVICE=crumpet scripts/deploy.sh`, push the two boot scripts again as
 above, reboot. Push updates (`scripts/ota-push.sh`) and `scripts/adb-wifi.sh` do not work on this model yet:
 both check a key that the other models keep on `/system`.
+
+An Echo set up before `hassmic.conf` carried `ADB_WIFI` needs the line before its first reboot with the new boot
+scripts, or that reboot closes adb over Wi-Fi:
+
+```sh
+adb shell 'grep -q "^ADB_WIFI=" /data/local/hassmic/hassmic.conf || echo ADB_WIFI=1 >> /data/local/hassmic/hassmic.conf'
+```
 
 ### 5. Adopt in Home Assistant
 
@@ -226,9 +236,9 @@ Crumpet's init services run from `/data/local/hassmic/` instead of `/system/hass
 is read-only squashfs). Two scripts replace the functions of the full `main.sh`/`boot.sh`:
 
 - **`boot-fw.sh`**: runs `lockdown.sh watch`, as donut's firewall service does: the egress lock (Amazon's
-  daemons reach local addresses only, the updaters nothing), inbound only on hassmic's ports, adb over Wi-Fi
-  closed unless asked for, every rule looked at again every 5 seconds because Amazon's `firewall.sh` reloads
-  its own.
+  daemons reach local addresses only, the updaters nothing), inbound only on hassmic's ports and, while
+  `hassmic.conf` says `ADB_WIFI=1`, adb's, every rule looked at again every 5 seconds because Amazon's
+  `firewall.sh` reloads its own.
 - **`boot-sat.sh`**: stops Alexa and the daemons that phone home, starts avahi for mDNS, runs hassmic with
   auto-restart (`ARGS` and `PROTO` from `hassmic.conf`), and watches for artifact install requests
   (`state/artifacts/request`), restart requests (`state/restart`), and reboot requests (`state/reboot`).
