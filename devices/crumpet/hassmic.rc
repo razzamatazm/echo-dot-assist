@@ -1,0 +1,26 @@
+# Home Assistant satellite instead of Alexa.  Crumpet's /system is read-only squashfs, so this is not installed
+# by install-system.sh.  Instead, tools/patch_hassmic_boot.py in the bootchain repository patches init.hassmic.rc
+# into the boot image ramdisk with these same services.  The scripts run from /data/local/hassmic/ (deployed by
+# scripts/deploy.sh).  Both services do nothing unless hassmic.conf exists there.
+# seclabel su: boot-root makes that domain permissive; the root-adb installer patches /sepolicy in the ramdisk.
+
+service hassmic_fw /system/bin/sh /data/local/hassmic/boot-fw.sh
+    class main
+    user root
+    seclabel u:r:su:s0
+    disabled
+    oneshot
+
+service hassmic_sat /system/bin/sh /data/local/hassmic/boot-sat.sh
+    class main
+    user root
+    seclabel u:r:su:s0
+    disabled
+    oneshot
+
+on boot
+    start hassmic_fw
+
+# Same trigger the stock rc files use to start PuffinApp, puffinmrmd, dacd, smarthomed (ledcontroller sets PUFFIN_START).
+on property:com.amazon.puffin.PUFFIN_START=1 && property:audio_mixer.init=true
+    start hassmic_sat
