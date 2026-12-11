@@ -6,8 +6,9 @@
 # the fork's Echos are offered it in Home Assistant.
 # Pushed with a deploy key that may write (secret SYNC_DEPLOY_KEY): a push with the workflow's own token starts no
 # other workflow, so nothing would be built.  The key can also push workflow files, which every merge of the project
-# may bring.  A merge that conflicts is left out (the other branch still goes) and the run fails, which GitHub mails:
-# merge that one by hand, then push.  Only in a fork (repository.fork): in the project itself it does nothing.
+# may bring, and the project's release tags (v*), which build.yml's checks need.  A merge that conflicts is left out
+# (the other branch still goes) and the run fails, which GitHub mails: merge that one by hand, then push.
+# Only in a fork (repository.fork): in the project itself it does nothing.
 name: fork-sync
 
 on:
@@ -40,6 +41,11 @@ jobs:
           . keys/release.conf
           git fetch -q "https://github.com/$UPDATE_REPO" "+refs/heads/main:refs/remotes/upstream/main" "+refs/heads/release:refs/remotes/upstream/release"
           git fetch -q origin "+refs/heads/*:refs/remotes/origin/*"
+          # the project's release tags too: build.yml's prepare holds the plugin protocol to what every release (v*)
+          # carried (tools/mkplugmsg.py --released) and fails in a clone without them.  Tags only, no releases: the
+          # fork's own are of its own commits (their versions are those commits' times, never the project's)
+          git fetch -q --no-tags "https://github.com/$UPDATE_REPO" "refs/tags/v*:refs/tags/v*"
+          git push -q origin "refs/tags/v*:refs/tags/v*"
           git rev-parse -q --verify origin/crumpet > /dev/null || { echo "::error::no branch crumpet in this fork"; exit 1; }
           failed=
           # release first: a run that stops half way leaves the channel people are on newest
