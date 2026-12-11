@@ -1,4 +1,15 @@
 #!/system/bin/sh
+# The ramdisk's rc (twrp-device-amazon-echo-mt8167 tools/patch_hassmic_boot.py) starts this file, and the ramdisk is
+# expensive to change (a boot image flash), so this file stays a starter: with a factory copy installed
+# (scripts/install-data.sh) it hands over to that copy's boot.sh, which runs as on every other model (main.sh satellite,
+# updates pushed and online, promotion).  Without one, the old way below, which is also the way back:
+# rm -rf /data/hassmic-factory and reboot.
+SYS=/data/hassmic-factory
+if [ -f $SYS/boot.sh ] && [ -f /data/local/hassmic/hassmic.conf ]; then
+    export HASSMIC_SYS=$SYS
+    exec sh $SYS/boot.sh satellite
+fi
+# --- the old way: hassmic from /data/local/hassmic (scripts/deploy.sh), no updates
 # Satellite service for crumpet.  Started by init.hassmic.rc once audio is ready.
 # Stops Alexa, starts avahi and hassmic with auto-restart.
 # Watches for artifact install requests and OTA state files (a subset of main.sh's ota_watch).

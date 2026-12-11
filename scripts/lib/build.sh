@@ -141,3 +141,20 @@ build_binaries() {
 build_version() {
     if [ -f $OUT/PREBUILT ]; then head -1 $OUT/PREBUILT | cut -d' ' -f3; else make -s version; fi
 }
+
+# factory_files: what goes into the factory copy (/system/hassmic, or FACTORY_DIR on /data: scripts/install-data.sh),
+# whichever way it gets there.  The tools and the Wi-Fi motion module are optional (no kernel toolchain, no .ko).
+# Android models (the screen shows the light band, Wi-Fi is WifiService's): their dex programs and the home screen; the
+# screen's UI where the model has one (device.mk SCREEN: the build made libhmui.so); the wake word aligners, as
+# bundle.sh ships them (hassmic reads them next to itself; sysinstall.sh leaves them out where there is no room)
+factory_files() {
+    echo $OUT/hassmic $OUT/runas $OUT/NOTICE $(ls $OUT/plugrun $OUT/rcpbridge $OUT/otbr-agent $OUT/otbr-agent-csl $OUT/ot-ctl \
+        $OUT/zigbeed $OUT/gprcp $OUT/mixcap $OUT/mixplay $OUT/pryon_test $(device_kmods) 2>/dev/null) \
+        $OUT/otatool secrets/update.pub $RELEASE_PUB $DDIR/device.conf \
+        scripts/system/boot.sh scripts/system/main.sh scripts/system/sysinstall.sh scripts/device/lockdown.sh \
+        scripts/device/alexa-off.sh scripts/device/alexa-on.sh scripts/device/artifact-install.sh scripts/device/wifi.sh \
+        scripts/device/roam.sh
+    [ -z "$ANDROID" ] || echo scripts/device/wifictl.dex ${SCREEN_BAND:+scripts/device/ringbar.dex} ${HOME_APK:+scripts/device/$HOME_APK}
+    [ ! -f $OUT/libhmui.so ] || echo $OUT/libhmui.so scripts/device/screen.dex
+    echo wakealign/*.wa wakealign/*.was
+}

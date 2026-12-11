@@ -8,8 +8,10 @@ Model C78MP8, MediaTek MT8167, `ro.product.device` = `crumpet`. Supported with F
   patches the active boot slot for root adb (USB and Wi-Fi tcp/5555) on stock Fire OS, SELinux enforcing.
 - **Install**: `INSTALL=ramdisk`. The root filesystem is squashfs on UBI (read-only), so `scripts/install-system.sh`
   cannot write `/system`. Instead, hassmic's init services are patched into the boot image ramdisk by
-  `tools/patch_hassmic_boot.py` in the [bootchain repository][bootchain], and the binaries and scripts live in
-  `/data/local/hassmic/`. Two boot services run from there: `boot-fw.sh` (firewall) and `boot-sat.sh` (satellite).
+  `tools/patch_hassmic_boot.py` in the [bootchain repository][bootchain]. They start two starters in
+  `/data/local/hassmic/` (`boot-fw.sh`, `boot-sat.sh`), which hand over to the factory copy in
+  `/data/hassmic-factory/` (device.conf `FACTORY_DIR`, written by `scripts/install-system.sh`): from there the Echo
+  runs as every other model, with `main.sh`, the firewall, and updates pushed or from Home Assistant.
 - **Audio**: Amazon's `mixer` daemon and `libmixerAPI.so` (`micAsr` 16 kHz post-AEC capture; TTS, Music and Earcon
   streams). Wake word: `libpryon.so` with the stock `en-US/ALEXA` model, plus models fetched from Amazon.
 - **Hardware**: identical audio/LED/sensor silicon to donut (Echo Dot 3 2018, D9N29T, MT8516):
@@ -151,14 +153,7 @@ This patches the boot ramdisk to start hassmic automatically at every boot. Two 
 `hassmic_fw` (firewall, keeps INPUT ACCEPT against Amazon's periodic firewall reloads) and `hassmic_sat`
 (stops Alexa, starts the satellite with auto-restart).
 
-First, push the boot scripts that the init services will run:
-
-```sh
-adb push boot-fw.sh boot-sat.sh /data/local/hassmic/
-adb shell chmod 755 /data/local/hassmic/boot-fw.sh /data/local/hassmic/boot-sat.sh
-```
-
-Then patch the boot image. **Check which slot the Echo boots from first**:
+Patch the boot image. **Check which slot the Echo boots from first**:
 
 ```sh
 adb shell cat /proc/cmdline | grep -o 'slot_suffix=_[ab]'
@@ -178,17 +173,25 @@ the NAND partition and writes the new image with verification.
 > The patcher reads the active slot from `/proc/cmdline` and targets the right MTD device. If the
 > auto-detection fails, pass `--partition boot_a` or `--partition boot_b` explicitly.
 
-Reboot:
+Then install the factory copy (it pushes the two starters too, and reboots):
 
 ```sh
-adb reboot
+DEVICE=crumpet scripts/install-system.sh       # hands over to scripts/install-data.sh (INSTALL=ramdisk)
 ```
 
 The Echo boots dark and silent. After about a minute, hassmic is running: the settings page is at
-`http://<echo-ip>:28931/`.
+`http://<echo-ip>:28931/`. Later versions go over Wi-Fi: `DEVICE=crumpet scripts/ota-push.sh <echo-ip>`, or
+the update from Home Assistant once a channel is picked on the settings page.
 
-**Back up `secrets/update.key`**, created by deploy.sh: it signs your updates and is how you get adb over
-Wi-Fi without Home Assistant (`scripts/adb-wifi.sh <echo-ip>`: 30 minutes).
+The install adds `ADB_WIFI=1` to `/data/local/hassmic/hassmic.conf` unless the file says otherwise: this model has
+no USB port without opening it, and the firewall closes adb over Wi-Fi without that line. Take it out to close it
+(then `scripts/adb-wifi.sh <echo-ip>` opens it for 30 minutes).
+
+**Back up `secrets/update.key`**, created by the install: it signs your updates and is how you get adb over
+Wi-Fi without Home Assistant.
+
+Echos set up the old way (hassmic from `/data/local/hassmic`, no updates) move over with the same
+`scripts/install-system.sh`. The way back: `scripts/install-data.sh --uninstall` (the starters then run the old way).
 
 ### 5. Adopt in Home Assistant
 
@@ -213,18 +216,18 @@ Assistant 2.10.9 or later it pairs automatically through Home Assistant.
 
 ## Boot scripts
 
-Crumpet's init services run from `/data/local/hassmic/` instead of `/system/hassmic/` (the system partition
-is read-only squashfs). Two scripts replace the functions of the full `main.sh`/`boot.sh`:
+The ramdisk's init services start `/data/local/hassmic/boot-fw.sh` and `boot-sat.sh`. Changing the ramdisk means a
+boot partition flash, so those two stay starters: with `/data/hassmic-factory/boot.sh` there they export
+`HASSMIC_SYS=/data/hassmic-factory` and hand over to it (`boot.sh firewall`, `boot.sh satellite`), which runs as on
+every other model. `/data/hassmic-factory` is root's (755): the daemon's user cannot write it, as it cannot write
+`/system` elsewhere. `main.sh` restarts the satellite by init's name for it, `hassmic_sat` here (device.conf
+`SAT_SERVICE`). Promoted updates overwrite the factory copy (`sysinstall.sh factory`: no remount, no label).
 
-- **`boot-fw.sh`**: sets `iptables -P INPUT ACCEPT` and `service.adb.tcp.port 5555`, then loops every 5
-  seconds to counteract Amazon's `firewall.sh` which periodically reloads rules with INPUT DROP.
-- **`boot-sat.sh`**: stops Alexa, starts avahi for mDNS, runs hassmic with auto-restart, and watches for
-  artifact install requests (`state/artifacts/request`), restart requests (`state/restart`), and reboot
-  requests (`state/reboot`).
+Without a factory copy the starters fall back to what they did before: firewall `INPUT ACCEPT` and adb on 5555,
+hassmic from `/data/local/hassmic/` with auto-restart, no updates.
 
-These are a subset of the full `main.sh` that donut uses. The difference is that donut's `main.sh` runs
-from `/system/hassmic/` (installed by `install-system.sh`), while crumpet's boot scripts run from `/data/`
-(deployed by `scripts/deploy.sh` and started by init services in the boot ramdisk).
+The light ring's own animations cannot be installed (they go into `/system/etc/led-resources`, squashfs): the log
+says so at each satellite start. The ring live (Home Assistant's light through the LED driver's frame) works.
 
 ## Differences from donut
 
@@ -233,7 +236,7 @@ from `/system/hassmic/` (installed by `install-system.sh`), while crumpet's boot
 | SoC | MT8516 (arm64 capable) | MT8167 (armv7 only) |
 | Unlock | kamakiri bootrom exploit, USB test pads, soldering | LK fastboot, test pads (soldering or pogo pins), micro-USB |
 | Root filesystem | ext4 on eMMC, remountable rw | squashfs on UBI, read-only |
-| Install method | `install-system.sh` writes `/system` | boot ramdisk patch, scripts in `/data` |
+| Install method | `install-system.sh` writes `/system` | boot ramdisk patch, factory copy in `/data/hassmic-factory` |
 | Firmware file | NS65741, from FTVDB | NS65751, pulled from device |
 | Audio/LED/BT hardware | (baseline) | identical |
 | Stub libraries | (baseline) | byte-identical |

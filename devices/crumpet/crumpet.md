@@ -215,13 +215,13 @@ to that same boot-image patch, keeping system untouched.
 - [ ] **Phase 4: Write setup.sh for crumpet.** Replace donut's kamakiri/XDA-based setup with
       crumpet bootchain steps. Reference the installer in
       `/Users/tylerhereford/repos/twrp-device-amazon-echo-mt8167`.
-- [ ] **Phase 5: Build the squashfs install path.** New `INSTALL=crumpet-ubi` (or repurpose
-      `INSTALL=twrp-ab` with crumpet-specific handling):
-      1. Read inactive slot's UBI volume as squashfs image
-      2. Unsquash, overlay hassmic, repack
-      3. Write back via `ubiupdatevol`
-      4. Switch slot
-      Script goes in `scripts/install-crumpet.sh` or added to `scripts/install-system.sh`.
+- [x] **Phase 5: Install path (2026-12-10).** Not a squashfs repack: the factory copy lives in
+      `/data/hassmic-factory` (device.conf `FACTORY_DIR`), and the ramdisk's starters (`boot-fw.sh`,
+      `boot-sat.sh`) hand over to its `boot.sh` with `HASSMIC_SYS` set. `scripts/install-data.sh` (through
+      `install-system.sh`) installs it; `sysinstall.sh` writes a factory copy on /data without remount or label;
+      main.sh restarts `SAT_SERVICE` (`hassmic_sat`). Tried on the .172 unit: install, a push from
+      `ota-push.sh`, reboot, self test, promotion into `/data/hassmic-factory`, Home Assistant connected.
+      Open: the light ring's own animations (`/system/etc/led-resources` is squashfs).
 - [ ] **Phase 6: Write crumpet README.md.** Replace the donut copy with crumpet-specific install
       instructions. Reference the bootchain repo, not XDA/kamakiri.
 - [ ] **Phase 7: Second and third units.** Run the full flow end-to-end on a fresh device to
@@ -306,7 +306,7 @@ this doc handles the hassmic port.
 
 10. **Install to system** (once tested, writes the inactive slot):
     ```bash
-    DEVICE=crumpet scripts/install-system.sh   # TODO: needs the squashfs path built
+    DEVICE=crumpet scripts/install-system.sh   # the factory copy into /data/hassmic-factory (scripts/install-data.sh)
     ```
 
 ### Board variant notes
