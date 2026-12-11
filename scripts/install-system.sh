@@ -20,6 +20,7 @@ cd "$(dirname "$0")/.."
 [ "$INSTALL" != cannoli-ubi ] || die "The $MODEL_NAME uses a UBI/SquashFS firmware image, rooted by firebreak with this port's layer: see devices/$DEVICE/README.md. This ext4 installer cannot install or uninstall it."
 . scripts/lib/build.sh
 [ "$INSTALL" = boot ] && exec sh scripts/install-boot.sh "$@"         # checkers: no A/B, the policy in boot.img
+[ "$INSTALL" = ramdisk ] && exec sh scripts/install-data.sh "$@"     # crumpet: the factory copy on /data
 case "$INSTALL" in twrp-ab|running) ;; *) die "$DEVICE installs with INSTALL=$INSTALL, which this script does not do ($DDIR/README.md)";; esac
 SPF=${SEPOLICY_FILE:-/sepolicy}         # where the SELinux policy lives (the Dots: the system partition's root)
 MNT=/mnt/hm_system
@@ -71,17 +72,7 @@ if [ "$1" != --uninstall ]; then
     BASE=$(cut -d' ' -f1 $OUT/sepolicy.hassmic.base)
     WANT=$(md5sum $OUT/sepolicy.hassmic | cut -d' ' -f1)
 fi
-# What goes into /system/hassmic, whichever way it gets there.  The tools and the Wi-Fi motion module are optional (no
-# kernel toolchain, no .ko): `|| true`, since an assignment takes the substitution's status and set -e would end here.
-FILES="$OUT/hassmic $OUT/runas $OUT/NOTICE $(ls $OUT/plugrun $OUT/rcpbridge $OUT/otbr-agent $OUT/otbr-agent-csl $OUT/ot-ctl $OUT/zigbeed $OUT/gprcp $OUT/mixcap $OUT/mixplay $OUT/pryon_test $(device_kmods) 2>/dev/null || true) $OUT/otatool secrets/update.pub $RELEASE_PUB $DDIR/device.conf
-       scripts/system/boot.sh scripts/system/main.sh scripts/system/sysinstall.sh scripts/device/lockdown.sh scripts/device/alexa-off.sh scripts/device/alexa-on.sh scripts/device/artifact-install.sh scripts/device/wifi.sh scripts/device/roam.sh"
-# Android models (the screen shows the light band, Wi-Fi is WifiService's): their dex programs, and the home screen
-[ -n "$ANDROID" ] && FILES="$FILES scripts/device/wifictl.dex ${SCREEN_BAND:+scripts/device/ringbar.dex} ${HOME_APK:+scripts/device/$HOME_APK}"
-# the screen's UI where the model has one (device.mk SCREEN: the build made libhmui.so), as bundle.sh ships it
-[ ! -f $OUT/libhmui.so ] || FILES="$FILES $OUT/libhmui.so scripts/device/screen.dex"
-# the wake word aligners, as bundle.sh ships them: hassmic reads them next to itself (sysinstall.sh leaves them out
-# where the partition has no room for them; TWRP's way has no such check)
-FILES="$FILES $(echo wakealign/*.wa wakealign/*.was)"
+FILES=$(factory_files)                  # what goes into /system/hassmic (scripts/lib/build.sh)
 
 if [ -z "$TWRP" ]; then
     t "rm -rf $STAGE; mkdir -p $STAGE"

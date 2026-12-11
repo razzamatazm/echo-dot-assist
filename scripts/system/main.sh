@@ -67,6 +67,8 @@ if [ ! -f $D/device.conf ]; then
     exit 1
 fi
 . $D/device.conf
+# init's name for the satellite service: hassmic.rc's, or the one a boot image's ramdisk gave it (crumpet: hassmic_sat)
+SAT_SERVICE=${SAT_SERVICE:-hassmic}
 # Root runs what this file says, and ADB_WIFI in it opens a root shell: nobody else may write it.  "adb push" leaves it
 # writable for everyone (seen on two of three Echos), and hassmic faces the network.
 chown root:root $CONF; chmod 644 $CONF
@@ -917,7 +919,7 @@ ota_watch() {
             if out=$(DAEMON_USER=$DAEMON_USER READ_AS="$D/runas $DAEMON_USER $DAEMON_GROUPS" \
                      sh $D/artifact-install.sh /data/local/hassmic/state /data/local/hassmic 2>&1); then
                 say "== artifacts installed, restarting hassmic: $(echo $out)"
-                hm_term; svc_restart hassmic
+                hm_term; svc_restart $SAT_SERVICE
             else say "== artifacts not installed: $(echo $out)"
             fi
         fi
@@ -947,7 +949,7 @@ ota_watch() {
             # Emptying state/ under a running hassmic would leave it writing into the empty one: if it does not go, the
             # request goes back for the next look (a rename: nothing followed), and the rest of this loop (a reboot, an
             # update) still gets its turn.
-            if ! svc_stop hassmic; then
+            if ! svc_stop $SAT_SERVICE; then
                 mv -f $f /data/local/hassmic/state/reset 2>/dev/null || rm -f $f
                 [ -n "$resetwait" ] || say "== factory reset (${why:-asked for}): hassmic did not stop within 20 s, trying again"
                 resetwait=1
@@ -967,7 +969,7 @@ ota_watch() {
                 rm -f $PAGE_PUB                     # (the settings page's Sources: gone with state/sources)
                 rm -f /data/misc/avahi/services/hassmic.service /data/misc/avahi/services/hassmic-plugin-*.service   # (plugins' announcements: plugin.c)
                 [ -z "$RADIO_RCP" ] || : > $RADIO_FORGET          # radio_watch stops the radio and forgets its network
-                start hassmic
+                start $SAT_SERVICE
                 say "== factory reset done, the satellite starts again"
                 continue
             fi
@@ -986,7 +988,7 @@ ota_watch() {
         if f=$(take restart); then
             why=$(dd if=$f bs=40 count=1 2>/dev/null | tr -cd 'a-z '); rm -f $f
             say "== ${why:-restart} asked for on the settings page, restarting hassmic"
-            hm_term; svc_restart hassmic
+            hm_term; svc_restart $SAT_SERVICE
         fi
         page_pub                                    # (before an update the same look may install)
         [ -f $IN/request ] || continue
@@ -1042,7 +1044,7 @@ ota_watch() {
         cd /
         if [ -n "$okv" ]; then
             sleep 2                                     # let hassmic relay the result to the pusher
-            hm_term; svc_restart hassmic
+            hm_term; svc_restart $SAT_SERVICE
             exec sh $SYS/boot.sh firewall               # and run the new firewall script as well
         fi
     done
@@ -1547,6 +1549,8 @@ satellite)
     [ -n "$KMOD" ] && [ -f $D/$KMOD ] && export HASSMIC_WIFI_KMOD=/proc/${KMOD%.ko}
     # online updates: hassmic checks downloads against the key root will check them against (ota.c)
     export HASSMIC_RELEASE_PUB=$(release_pub)
+    # and pushed ones against the owner's key, which is in the factory copy (not always /system/hassmic: boot.sh)
+    export HASSMIC_UPDATE_PUB=$SYS/update.pub
     netwatch 2>&1 | stamped >> $LOG &
     kiosk_helper 2>&1 | stamped >> $LOG &
     radio_watch 2>&1 | stamped >> $LOG &

@@ -104,6 +104,8 @@ jobs:
           - device: laser
             ksrc: linux-4.9.77
             kcc: arm-eabi-4.8
+          # a fork's model (crumpet branch): its own entry, so a model added to the list above merges without a conflict
+          - device: crumpet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:

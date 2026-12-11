@@ -115,10 +115,28 @@ ok_ $? "a NOTICE the installed copy did not have: written, mode 644"
 fresh; run install 1; [ $r = 0 ] && [ "$(command stat -c %a $H/NOTICE)" = 644 ]; ok_ $? "a first install: the same"
 rm $S/NOTICE; run install 1; [ $r = 0 ] && [ ! -e $H/NOTICE ]; ok_ $? "an install without it (an older build): taken off as every file it lacks"
 
+# --- a factory copy on /data (crumpet: boot.sh's HASSMIC_SYS, device.conf FACTORY_DIR, scripts/install-data.sh): the
+# system partition is never remounted (SquashFS: it cannot be), no system_file label (/data refuses it), no init rc
+# (the boot image's ramdisk has it); an update promoted over it keeps the owner's update.pub
+DH=$R/data/hassmic-factory; mkdir -p $R/data
+printf '#!/bin/sh\necho "$*" >> %s/calls\nexit 0\n' $Q > $S/otatool
+printf '#!/bin/sh\necho "chcon $*" >> %s/calls\nexit 0\n' $Q > $Q/bin/chcon
+rm -f $R/system/etc/init/hassmic.rc $Q/calls
+datarun() { FAKE_ROOM=$2 HASSMIC_SYS=$DH PATH=$Q/bin:$PATH sh $Q/sysinstall.sh $1 $S > $Q/out 2>&1; r=$?; }
+datarun install 999999; [ $r = 0 ] && cmp -s $S/hassmic $DH/hassmic && cmp -s $S/update.pub $DH/update.pub &&
+    [ ! -e $R/system/etc/init/hassmic.rc ] && [ ! -e $DH/hassmic.rc ] && ! grep -q 'remount\|chcon' $Q/calls 2>/dev/null
+ok_ $? "on /data: written there, no remount, no label, no rc"
+echo other > $S/update.pub; rnd $S/hassmic 2000000
+datarun factory 999999; [ $r = 0 ] && cmp -s $S/hassmic $DH/hassmic && grep -qx key $DH/update.pub &&
+    ! grep -q 'remount\|chcon' $Q/calls 2>/dev/null
+ok_ $? "on /data, an update promoted: its files, the owner's update.pub kept"
+echo key > $S/update.pub
+
 # the installers stage them (nothing here runs those: a tripwire against the lists losing them again)
 : > $Q/out
-grep -q '^FILES="$FILES $(echo wakealign/\*.wa wakealign/\*.was)"$' scripts/install-system.sh
-ok_ $? "install-system.sh: the aligners among its files"
+grep -q '^    echo wakealign/\*.wa wakealign/\*.was$' scripts/lib/build.sh && grep -q '^FILES=$(factory_files) ' scripts/install-system.sh &&
+    grep -q 'adb push $(factory_files) ' scripts/install-data.sh
+ok_ $? "install-system.sh and install-data.sh: the aligners among their files (build.sh factory_files)"
 grep -q '$(echo wakealign/\*.wa wakealign/\*.was)"$' scripts/install-boot.sh
 ok_ $? "install-boot.sh: the same"
 

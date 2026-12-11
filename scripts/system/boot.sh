@@ -6,7 +6,10 @@
 # The update is used when it is there, unless it failed to come up three times in a row: then the factory copy runs again.
 # Config: /data/local/hassmic/hassmic.conf.  No config = do nothing = stock behaviour.
 umask 022
-SYS=/system/hassmic
+# The factory copy: /system/hassmic, unless the starter says otherwise.  Init passes no environment, so only a model whose
+# starter sets it differs: the crumpet's (devices/crumpet/boot-sat.sh), whose /system is SquashFS and whose factory copy
+# is a root-owned folder on /data (scripts/install-data.sh)
+SYS=${HASSMIC_SYS:-/system/hassmic}
 BASE=/data/local/hassmic
 OTA=$BASE/ota
 if [ ! -f $BASE/hassmic.conf ]; then

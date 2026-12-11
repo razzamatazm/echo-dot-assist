@@ -25,7 +25,12 @@
 # the new file, never half of one), boot.sh last, and the partition goes back to read-only whatever happens.
 umask 022
 MODE=$1 SRC=$2
-H=/system/hassmic
+# The factory copy: /system/hassmic, or where boot.sh was told it is (HASSMIC_SYS, which main.sh passes on).  The
+# crumpet's /system is SquashFS that nothing remounts writable, so its factory copy is a root-owned folder on /data
+# (device.conf FACTORY_DIR, scripts/install-data.sh): no remount, no system_file label (/data refuses it), no init rc
+# (the boot image's ramdisk has it), the room counted on /data.
+H=${HASSMIC_SYS:-/system/hassmic}
+ONDATA=; case "$H" in /system/*) ;; *) ONDATA=1;; esac
 RC=/system/etc/init/hassmic.rc
 LR=/system/etc/led-resources
 LSTOCK=/system/etc/layer_config_common.json.pre-hassmic
@@ -34,6 +39,7 @@ LSTOCK=/system/etc/layer_config_common.json.pre-hassmic
 ACSIDX="acs_animation_list.txt acs_animation_count.txt acs_animation_name_list.txt acs_auto_stop_conf.txt layer_config_common.txt"
 ours_in() { if [ -f "$1/acs_animation_list.txt" ] && ls "$1"/*.hassmic_*.animation_bin > /dev/null 2>&1; then ls "$1"/*.hassmic_*.animation_bin; else ls "$1"/hassmic_*.animation 2>/dev/null; fi; }
 SYSLABEL=u:object_r:system_file:s0
+HLABEL=$SYSLABEL; [ -z "$ONDATA" ] || HLABEL=       # the factory copy's files: none on /data, they keep its own
 say() { echo "sysinstall $MODE: $*"; }
 case "$MODE" in install|factory|uninstall|leds) ;; *) say "usage: sysinstall.sh install|factory|uninstall|leds SRC [DIR]"; exit 2;; esac
 [ -x "$SRC/otatool" ] || { say "no $SRC/otatool"; exit 1; }
@@ -83,6 +89,7 @@ case "$(conf_get INSTALL)" in cannoli-ubi|laser-emmc)
         { reflash "The boot integration changed: flash a matching firmware image first"; exit 1; }
     KEEP_INIT=1
 esac
+[ -z "$ONDATA" ] || KEEP_INIT=1
 POLICY=$(conf_get SEPOLICY_FILE); POLICY=${POLICY:-/sepolicy}
 PVOL=; case "$POLICY" in /vendor/*) PVOL=/vendor;; esac       # the partition the policy is on, when it is not /system's
 # that partition writable only when the policy is written: a factory copy (every promoted update) or leds never touch it
@@ -90,11 +97,15 @@ case "$MODE" in install) [ -f "$SRC/sepolicy" ] || PVOL=;; uninstall) [ -f $POLI
 PLABEL=$SYSLABEL; [ -z "$PVOL" ] || PLABEL=$(ls -dZ $POLICY 2>/dev/null | cut -d" " -f1)   # a policy in /vendor keeps its own label
 [ -n "$PLABEL" ] || PLABEL=$SYSLABEL
 
-# /system, not $H: otatool resolves the path it is given, and $H does not exist before the first install or after uninstall
-"$SRC/otatool" remount rw /system > /dev/null || exit 1
-[ -z "$PVOL" ] || "$SRC/otatool" remount rw $PVOL > /dev/null || { "$SRC/otatool" remount ro /system > /dev/null; exit 1; }
-trap '"$SRC/otatool" remount ro /system > /dev/null || say "partition still writable, the next boot mounts it read-only"
-      [ -z "$PVOL" ] || "$SRC/otatool" remount ro $PVOL > /dev/null || say "$PVOL still writable, the next boot mounts it read-only"' EXIT
+# /system, not $H: otatool resolves the path it is given, and $H does not exist before the first install or after uninstall.
+# A factory copy on /data needs no partition writable, unless the light ring's set goes into /system/etc (which, on the
+# crumpet's SquashFS, the remount refuses: stock's animations stay)
+if [ -z "$ONDATA" ] || [ "$MODE" = leds ]; then
+    "$SRC/otatool" remount rw /system > /dev/null || exit 1
+    [ -z "$PVOL" ] || "$SRC/otatool" remount rw $PVOL > /dev/null || { "$SRC/otatool" remount ro /system > /dev/null; exit 1; }
+    trap '"$SRC/otatool" remount ro /system > /dev/null || say "partition still writable, the next boot mounts it read-only"
+          [ -z "$PVOL" ] || "$SRC/otatool" remount ro $PVOL > /dev/null || say "$PVOL still writable, the next boot mounts it read-only"' EXIT
+fi
 
 # new DEST from FILE with MODE OWNER LABEL: written beside DEST as DEST.new; nothing if DEST already has that content.
 # One that fails takes the .new files staged before it along (a whole aligner set is 2.5 MB) and ends the run.
@@ -107,7 +118,7 @@ new() {
     cmp -s "$2" "$1" && [ "$(stat -c %a:%u:%g "$1")" = "$3:$4" ] && return 0
     tmp=$1.new; [ -n "${1%/*}" ] || tmp=/system$1.new
     rm -f "$1.new" "$tmp"
-    cp "$2" "$tmp" && chown "$4" "$tmp" && chmod "$3" "$tmp" && chcon "$5" "$tmp" &&
+    cp "$2" "$tmp" && chown "$4" "$tmp" && chmod "$3" "$tmp" && { [ -z "$5" ] || chcon "$5" "$tmp"; } &&
         { [ "$tmp" = "$1.new" ] || mv "$tmp" "$1.new"; } ||
         { say "cannot write $1.new"; rm -f "$1.new" "$tmp"; for s in $staged; do rm -f "$s.new"; done; exit 1; }
     staged="$staged $1"
@@ -189,7 +200,7 @@ if [ "$MODE" = uninstall ]; then
     exit 0
 fi
 
-mkdir -p $H; chown 0:2000 $H; chmod 755 $H; chcon $SYSLABEL $H
+mkdir -p $H; chown 0:2000 $H; chmod 755 $H; [ -z "$HLABEL" ] || chcon $HLABEL $H
 # The wake word aligners (*.wa a word, *.was a language: 2.5 MB; hassmic reads them next to itself) are written only
 # where the partition has room for them beside everything else this run writes, and a megabyte to spare: without them
 # hassmic finds the word's end by the level.  Counted as new() writes: a file the same as its destination takes nothing,
@@ -218,7 +229,7 @@ for f in "$SRC"/*; do
     esac
 done
 [ -z "$home" ] || cost "$SRC/$home" $HOMEDIR/HassmicHome.apk
-room=$(df -k /system | { read -r _; read -r _ _ _ a _; echo "$a"; })
+room=$(df -k ${H%/*} | { read -r _; read -r _ _ _ a _; echo "$a"; })
 case "$room" in *[!0-9]*|'') room= wa_fit=0;; *) [ $kb -lt $((room - 1024)) ] && wa_fit=1 || wa_fit=0;; esac
 [ -z "$wa" ] || [ $wa_fit = 1 ] ||
     say "the system partition has no room for the wake word aligners: $kb kB to write with them, ${room:-unknown} kB free; left out"
@@ -232,7 +243,7 @@ for f in "$SRC"/*; do
     device.conf|VERSION|NOTICE|*.ko|release.pub|*.dex|*.apk|*.so) m=644;;
     *) m=755;;
     esac
-    new $H/$n "$f" $m 0:2000 $SYSLABEL
+    new $H/$n "$f" $m 0:2000 "$HLABEL"
 done
 [ -n "$KEEP_INIT" ] || new $RC "$SRC/hassmic.rc" 644 0:0 $SYSLABEL
 if [ -n "$home" ] && [ -s "$SRC/$home" ]; then
