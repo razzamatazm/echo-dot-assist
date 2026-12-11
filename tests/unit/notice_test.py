@@ -52,9 +52,11 @@ ok(rc != 0 and "unknown model" in err, "an unknown model refused")
 # where it goes
 bundle = read("scripts/bundle.sh")
 ok("\nnotice_make\n" in bundle and "$OUT/NOTICE:644" in bundle, "bundle.sh: written, packed with mode 644")
-for s in ("scripts/install-system.sh", "scripts/install-boot.sh", "scripts/deploy.sh"):
+# install-system.sh and install-data.sh stage build.sh's factory_files, which names it
+factory = "$OUT/NOTICE" in read("scripts/lib/build.sh").split("factory_files()", 1)[-1]
+for s in ("scripts/install-system.sh", "scripts/install-data.sh", "scripts/install-boot.sh", "scripts/deploy.sh"):
     t = read(s)
-    ok("notice_make" in t and "$OUT/NOTICE" in t, "%s: written and pushed" % s)
+    ok("notice_make" in t and ("$OUT/NOTICE" in t or (factory and "factory_files" in t)), "%s: written and pushed" % s)
 ok(re.search(r"^    device\.conf\|VERSION\|NOTICE\|", read("scripts/system/sysinstall.sh"), re.M) is not None,
    "sysinstall.sh: NOTICE onto /system with mode 644")
 ok("build/${{ matrix.device }}/NOTICE" in read(".github/workflows/build.yml"), "CI: in each model's build artifact")
