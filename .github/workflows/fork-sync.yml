@@ -1,0 +1,64 @@
+# A fork that carries a model of its own (crumpet, the Echo Dot 3rd gen refresh) on top of this project: every three
+# hours, each of this project's main and release (keys/release.conf UPDATE_REPO: the project, not the fork) merged into
+# the fork's branch of that name, then the fork's crumpet branch (the model's own commits, on a commit both of the
+# project's branches have) merged after it.  The push runs build.yml as any push to main or release does: a beta from
+# main, a release from release, built for every model and signed with the fork's key (scripts/fork-release.sh), and
+# the fork's Echos are offered it in Home Assistant.
+# Pushed with a deploy key that may write (secret SYNC_DEPLOY_KEY): a push with the workflow's own token starts no
+# other workflow, so nothing would be built.  The key can also push workflow files, which every merge of the project
+# may bring.  A merge that conflicts is left out (the other branch still goes) and the run fails, which GitHub mails:
+# merge that one by hand, then push.  Only in a fork (repository.fork): in the project itself it does nothing.
+name: fork-sync
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event.repository.fork
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.SYNC_DEPLOY_KEY }}
+      - name: Merge and push
+        run: |
+          [ -n "$(git config --get-regexp 'core.sshCommand' 2>/dev/null)" ] ||
+              { echo "::error::secret SYNC_DEPLOY_KEY missing: a deploy key of this repository that may write"; exit 1; }
+          git config user.name "fork-sync"
+          git config user.email "fork-sync@users.noreply.github.com"
+          . keys/release.conf
+          git fetch -q "https://github.com/$UPDATE_REPO" "+refs/heads/main:refs/remotes/upstream/main" "+refs/heads/release:refs/remotes/upstream/release"
+          git fetch -q origin "+refs/heads/*:refs/remotes/origin/*"
+          git rev-parse -q --verify origin/crumpet > /dev/null || { echo "::error::no branch crumpet in this fork"; exit 1; }
+          failed=
+          # release first: a run that stops half way leaves the channel people are on newest
+          for b in release main; do
+              if git rev-parse -q --verify "origin/$b" > /dev/null; then git checkout -q -B "$b" "origin/$b"
+              else git checkout -q -B "$b" "upstream/$b"; fi
+              before=$(git rev-parse HEAD)
+              if git merge -q --no-edit -m "Merge $UPDATE_REPO $b into $b" "upstream/$b" &&
+                 git merge -q --no-edit -m "Merge crumpet into $b" origin/crumpet; then
+                  if [ "$(git rev-parse HEAD)" = "$before" ] && git rev-parse -q --verify "origin/$b" > /dev/null; then
+                      echo "$b: nothing new"
+                  else
+                      git push -q origin "HEAD:refs/heads/$b"
+                      echo "::notice::$b: pushed $(git rev-parse --short HEAD) (upstream $(git rev-parse --short "upstream/$b")): build.yml publishes it"
+                  fi
+              else
+                  echo "::error::$b: the merge conflicts in $(git diff --name-only --diff-filter=U | tr '\n' ' '): merge upstream/$b and crumpet into $b by hand"
+                  git merge --abort
+                  failed=1
+              fi
+          done
+          [ -z "$failed" ]
