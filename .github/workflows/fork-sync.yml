@@ -8,7 +8,7 @@
 # other workflow, so nothing would be built.  The key can also push workflow files, which every merge of the project
 # may bring, and the project's release tags (v*), which build.yml's checks need.  A merge that conflicts is left out
 # (the other branch still goes) and the run fails, which GitHub mails: merge that one by hand, then push.
-# Only in a fork (repository.fork): in the project itself it does nothing.
+# Only in a fork: in the project itself (UPDATE_REPO) it does nothing.
 name: fork-sync
 
 on:
@@ -25,7 +25,6 @@ concurrency:
 
 jobs:
   sync:
-    if: github.event.repository.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -39,6 +38,9 @@ jobs:
           git config user.name "fork-sync"
           git config user.email "fork-sync@users.noreply.github.com"
           . keys/release.conf
+          # in the project itself: nothing to do.  Asked here, not in the job's `if` (github.event.repository.fork):
+          # a scheduled run's event need not carry the repository, and the fork saw no scheduled run in 14 h with it
+          [ "$GITHUB_REPOSITORY" != "$UPDATE_REPO" ] || { echo "the project itself: nothing to sync"; exit 0; }
           git fetch -q "https://github.com/$UPDATE_REPO" "+refs/heads/main:refs/remotes/upstream/main" "+refs/heads/release:refs/remotes/upstream/release"
           git fetch -q origin "+refs/heads/*:refs/remotes/origin/*"
           # the project's release tags too: build.yml's prepare holds the plugin protocol to what every release (v*)
