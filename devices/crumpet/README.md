@@ -226,8 +226,11 @@ every other model. `/data/hassmic-factory` is root's (755): the daemon's user ca
 Without a factory copy the starters fall back to what they did before: firewall `INPUT ACCEPT` and adb on 5555,
 hassmic from `/data/local/hassmic/` with auto-restart, no updates.
 
-The light ring's own animations cannot be installed (they go into `/system/etc/led-resources`, squashfs): the log
-says so at each satellite start. The ring live (Home Assistant's light through the LED driver's frame) works.
+The light ring's own animations go into `/system/etc/led-resources`, which is on the full SquashFS. So at each boot
+`main.sh` mounts an overlay on `/system/etc` with its upper layer in `/data/hassmic-leds` (device.conf `LED_OVERLAY`)
+and restarts ledcontroller on top of it. The full set (2422 files) takes about 1.9 MB of `/data` (UBIFS compresses
+it; `du` says 9.7 MB). With it, Home Assistant gets the ring as a light with effects. `install-data.sh --uninstall`
+unmounts the overlay and removes the folder.
 
 ## Differences from donut
 
