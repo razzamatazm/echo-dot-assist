@@ -55,9 +55,10 @@ if [ "$MODE" = leds ]; then
         [ -z "$ACS" ] || [ -f /system/etc/$f.pre-hassmic ] || ! grep -q hassmic_ $LR/$f || { say "stock's $f is gone, nothing written"; exit 1; }
     done
     # Designs from the settings page make the set as large as people draw them (ring.c caps them at 3 MB): room for it
-    # on the partition, counting ours it replaces, and half a megabyte to spare
+    # on the partition, counting ours it replaces, and half a megabyte to spare.  df of $LR, not /system: where an overlay
+    # holds it (device.conf LED_OVERLAY, main.sh) the room is its upper layer's
     need=$(du -sk "$L" | { read -r k _; echo "$k"; })
-    have=$(df -k /system | { read -r _; read -r _ _ _ a _; echo "$a"; })
+    have=$(df -k $LR | { read -r _; read -r _ _ _ a _; echo "$a"; })
     mine=$(du -ck $(ours_in $LR) /dev/null 2>/dev/null | { t=0; while read -r k w; do [ "$w" = total ] && t=$k; done; echo $t; })
     case "$need$have$mine" in
     *[!0-9]*|'') say "cannot tell the set's size or the system partition's room, nothing written"; exit 1;;
