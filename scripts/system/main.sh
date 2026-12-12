@@ -1148,8 +1148,23 @@ ledlock_live() {
     read -r p b 2>/dev/null < $LEDLOCK/pid || return 1     # no pid: left by one killed as it took it (a live one writes at once)
     [ "$b" = "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" ] && kill -0 "$p" 2>/dev/null
 }
+# A system partition nothing can write (crumpet's SquashFS, full): the set goes into an overlay of /system/etc whose upper
+# layer is on /data (device.conf LED_OVERLAY), mounted at each satellite start of a boot.  Overlayfs (kernel 4.4) keeps
+# each file's label of the layer it comes from, and sysinstall.sh labels ours system_file, which ledcontroller and
+# hassmic read; the upper folder's own label is the merged folder's.  sysinstall.sh's remount of /system succeeds
+# without writing there (measured 2026-12-12), and df of the folder answers for the upper layer: /data's room.
+# Returns 0 when it mounted it now: a ledcontroller started before has stock's set loaded.
+led_overlay() {
+    [ -n "$LED_OVERLAY" ] && [ -d /system/etc/led-resources ] || return 1
+    grep -q " /system/etc overlay " /proc/mounts && return 1
+    mkdir -p $LED_OVERLAY/etc $LED_OVERLAY/work && chmod 755 $LED_OVERLAY $LED_OVERLAY/etc &&
+        chcon u:object_r:system_file:s0 $LED_OVERLAY/etc &&
+        mount -t overlay overlay -o lowerdir=/system/etc,upperdir=$LED_OVERLAY/etc,workdir=$LED_OVERLAY/work /system/etc ||
+        { echo "light ring: cannot mount $LED_OVERLAY over /system/etc, stock's animations only"; return 1; }
+}
 leds() {
     LEDS=failed LEDWHY=
+    ovl=; led_overlay && ovl=1
     # Cannoli's boot swirl is no animation of ledcontroller's but the kernel's LED trigger "boot-anim" on each LP5036
     # module; stock's LED HAL takes it off once its LED manager on the SCP answers.  Where that never happens (an SCP
     # that does not run, PLAN.md) the ring would turn for good.  Taking the trigger off turns the LED off (the kernel
@@ -1176,7 +1191,9 @@ leds() {
     have=$(cat /system/etc/hassmic-leds.digest 2>/dev/null)
     want=$($BIN -G - 2>/dev/null) || want=
     [ -n "$want" ] && [ "$want" != "$have" ] && [ -n "$have" ] && [ "$(HASSMIC_RING_LEDS=0 $BIN -G - 2>/dev/null)" = "$have" ] && want=$have
-    if [ -n "$want" ] && [ "$want" = "$have" ]; then LEDS=same; rm -rf $LEDLOCK; return 0; fi  # 0.1 s, not 0.7
+    if [ -n "$want" ] && [ "$want" = "$have" ]; then
+        LEDS=same; [ -z "$ovl" ] || ledc_restart; rm -rf $LEDLOCK; return 0      # 0.1 s, not 0.7
+    fi
     for own in 1 0; do
         rm -rf $LEDNEW; mkdir -p $LEDNEW
         if ! out=$(HASSMIC_RING_LEDS=$own $BIN -G $LEDNEW 2>&1); then LEDWHY="no animations of ours"; echo "light ring: no animations of ours ($out)"; break; fi

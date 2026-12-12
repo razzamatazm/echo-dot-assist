@@ -46,6 +46,8 @@ if [ "$1" = --uninstall ]; then
     t "rm -rf $STAGE; mkdir -p $STAGE"
     stopper > $OUT/stop.sh; adb push $OUT/stop.sh $STAGE/ > /dev/null
     t "sh $STAGE/stop.sh; rm -rf $F $B/ota $STAGE"
+    # the light ring's overlay (main.sh led_overlay): lazily off, as ledcontroller may hold files of it, then its layer
+    [ -z "$LED_OVERLAY" ] || t "umount -l /system/etc 2>/dev/null; rm -rf $LED_OVERLAY"
     echo "$F removed: the starters run the old way (scripts/deploy.sh puts a hassmic there)"
     if [ -n "$RC" ]; then echo "rebooting"; adb reboot; fi
     exit 0
