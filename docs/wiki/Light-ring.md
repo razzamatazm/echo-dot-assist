@@ -249,12 +249,18 @@ without them: the light works, but without fill, rotation or that action.
   <img alt="The Light ring animations card saying: The ring's own animations are not installed on this Echo, so your designs cannot show either. The log says why (look for light ring)." src="img/settings/card-lights--light-ring-animations-light.png">
 </picture>
 
-Then your designs cannot show either. Look for `light ring` in the log.
+Then your designs cannot show either. Look for `ring:` in the log: `stock's animations only` says why.
 
 ### My colour does not show, or goes away
 
 The Echo's own lights come first: while it listens, answers, rings a timer, shows the volume or has its microphones
 off, your colour waits, and comes back afterwards.
+
+### Echo Dot 5: the ring stays dark, for the Echo's own lights too
+
+Rarely, the ring does not start after a power-up. The Echo notices and starts it again by itself, within about a
+minute. If the ring is still dark after that, restart the Echo. The log says what happened: look for `light ring`
+([Reading the log](Reading-the-log.md)).
 
 ### The colour is not quite the one I picked
 

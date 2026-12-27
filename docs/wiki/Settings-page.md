@@ -112,7 +112,7 @@ Echo has its settings: the Screen page only on an Echo Show, Thread & Zigbee onl
 |---|---|---|
 | **Overview** | How the Echo is doing and what does not work and why (models missing, for instance). Quick controls: volume, mute, do not disturb, the wake sound. Your Echos, each with how it stands against this one. Every feature with its switch. | this page |
 | **Voice** | The microphone, mute, the wake sound, how requests start and end, calls, the action button, timers, sounds | [Talking to your Echo](Talking-to-your-Echo.md), [Timers](Timers.md), [Sounds](Sounds.md), [Buttons](Buttons.md), [Drop In](Drop-In.md) |
-| **Wake word** | Which engine listens for the wake word, the language you speak, learning your voice | [Wake words](Wake-words.md) |
+| **Wake word** | Which engine listens for the wake word, the language you speak, learning your voice, clips of false wakes | [Wake words](Wake-words.md) |
 | **Sound** | Volume, the equalizer, the speaker | [Music and volume](Music-and-volume.md) (also for **Speaker gain**) |
 | **Lights** | The light ring's brightness and position, its animations, the ring live from Home Assistant | [Light ring](Light-ring.md) |
 | **Screen** (Echo Show) | What the screen shows, the light band, words and timers on the screen | [Echo Show](Echo-Show.md) |
@@ -164,6 +164,11 @@ it.
 
 - It shows in the browser tab's title, on your other Echos' pages (Overview, Echos, the list of Echos) and on the
   login page, so you know which Echo's button to press.
+- Other Echos use it in "Log in through…" buttons, arbitration and pairing warnings, and [Drop In](Drop-In.md)
+  labels, including the caller on an Echo Show. With no note, they use the fixed name when available.
+- If you open the page under a name of your own (a proxy, your router's name for the Echo) or at a VPN's address (such
+  as Tailscale's 100.x.x.x), it shows another Echo's note only once you are logged in to that Echo.
+- You can also use it as the [Bluetooth discovery name](Music-from-a-phone.md#pairing-a-phone). This is off by default.
 - Up to 80 bytes, one line.
 - Anyone on your network can read it, as they can read the name.
 - It stays with that Echo: it is not in the settings file, and a factory reset removes it.
@@ -291,6 +296,7 @@ each.
 | When something is wrong › **Debug access** | adb over Wi-Fi for 30 minutes | [adb over Wi-Fi](Advanced.md#adb-over-wi-fi) |
 | When something is wrong › **Restart** | Reboots the Echo | [below](#restart) |
 | When something is wrong › **Factory reset** | Forgets everything | [Factory reset](Reset-and-undo.md#factory-reset) |
+| **What the log keeps** | What was said, and each part's detail, in the log | [The log](#the-log) |
 | **Backup** | The settings file | [Export and import](#export-and-import) |
 | **Approved browsers** | Who may change settings; **Log out** takes one back | [Logging in](#logging-in) |
 
@@ -314,6 +320,10 @@ Echo", rename it in Home Assistant; to tell Echos apart on the settings page, gi
 **Show log…** opens the Echo's log (`boot.log`) with a filter, its older part, and a download for bug reports.
 The Sendspin token is blanked out in it; the rest travels unencrypted, as the whole page does. How to read it:
 [Reading the log](Reading-the-log.md).
+
+**What the log keeps**: the log is slim by default and leaves out what was said. **Words and names in the log**
+keeps it; the other switches add each part's detail for troubleshooting and go off again a day later. See
+[What the log keeps](Reading-the-log.md#what-the-log-keeps).
 
 ### Restart
 

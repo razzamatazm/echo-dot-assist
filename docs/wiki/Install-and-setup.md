@@ -45,7 +45,7 @@ Getting into the Echo is [R0rt1z2](https://github.com/R0rt1z2)'s work, not this 
 and boot-root are only ever run by hand, as his XDA thread for the model says, never from an installer or a script.
 So the setup shows you the thread, waits, and checks the Echo afterwards.
 
-The Echo Dot 5, Dot 4 and Echo 4 are rooted another way, with `firebreak`
+The Echo Dot 5, Dot 4 and Echo 4 are rooted another way, with gamer-firebreak, Gamer92000's unofficial fork of [firebreak](https://github.com/bboe/firebreak)
 ([Echo Dot 5](../../devices/cannoli/README.md), [Echo Dot 4](../../devices/brownie/README.md),
 [Echo 4](../../devices/laser/README.md)): ask about it there.
 
@@ -65,7 +65,7 @@ If the unlock gets stuck, or the setup does not see that it went through: see
   |---|---|
   | `--from <step>` | Skips ahead to that step. |
   | `--dry-run` | Shows every command without running one. |
-  | `--restart` | Starts over, for the next Echo. |
+  | `--restart` | Starts over, for the next Echo, without asking. |
 
 ## The firmware file
 
@@ -84,8 +84,12 @@ The setup asks for one download, the Echo's firmware: Amazon's own file. It wait
   it does not: [Home Assistant connection](Home-Assistant-connection.md).
 - **Name it.** The Echo names itself after its model and the end of its network address ("Echo Dot 3 5695c4"). Give
   it your own name in Home Assistant ([The name](Settings-page.md#the-name)).
-- **The next Echo:** `scripts/setup.sh --restart`, and `--preset hassmic-settings.conf` with the settings exported
-  from the first ([Export and import](Settings-page.md#export-and-import)).
+- **The next Echo:** run `scripts/setup.sh` again. Once an Echo is set up, it asks whether you are setting up
+  another one: answer yes and it starts over for the new Echo. Downloads, the build and the Wi-Fi details are kept.
+  If the Echo you set up is still plugged in, it asks you to unplug it first.
+  `scripts/setup.sh --restart` does the same without asking. To give the new Echo the first one's settings, export
+  them on the first one's settings page ([Export and import](Settings-page.md#export-and-import)); the install step
+  asks for the file, or pass it as `--preset hassmic-settings.conf`.
 
 ## What each model's page covers
 

@@ -36,6 +36,8 @@
 #include "board.h"
 #include "json.h"
 #include "statefile.h"
+#include "logread.h"
+#include "monocond.h"
 #include <ctype.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -60,7 +62,7 @@
 #define BACKOFF_MS 5000
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(cv)
 static atomic_int avail;                /* set once by ringlive_start; read from the protocols' threads */
 static int acs;                         /* binary animations (the Echo Dot 5): frames through ring_live_put; set once */
 static int leds = 12, dirty, enabled, quitting;      /* enabled, quitting: under lock */
@@ -250,6 +252,8 @@ static ssize_t frame_put(const char *t, size_t n)
     return k;
 }
 
+static atomic_int ending, writing;      /* on_term is at it: no frame of ours any more; a frame is on its way to the ring */
+
 static int frame_write(const char *t, int lit)
 {
     if (acs) { ring_live_show(lit); return 0; }        /* its frame went in before (frame_write_guarded) */
@@ -271,7 +275,9 @@ static int frame_write_guarded(const char *t, int lit, int gen, int *err)
         if (ring_live_put(t)) { *err = EIO; return -1; }
     }
     pthread_mutex_lock(&write_lock);
-    if (!atomic_load(&yielding) && atomic_load(&yield_gen) == gen) { rc = frame_write(t, lit); *err = errno; }
+    atomic_store(&writing, 1);                          /* then the look at ending: on_term does it the other way round */
+    if (!atomic_load(&ending) && !atomic_load(&yielding) && atomic_load(&yield_gen) == gen) { rc = frame_write(t, lit); *err = errno; }
+    atomic_store(&writing, 0);
     pthread_mutex_unlock(&write_lock);
     return rc;
 }
@@ -631,11 +637,12 @@ static void *writer(void *arg)
             atomic_store(&leftover, 0);
             int g = atomic_load(&yield_gen), e = 0, rc = -2;
             if (!owned && !(hold_fn && hold_fn())) rc = frame_write_guarded(dark_text, 0, g, &e);
-            if (owned) {}
+            int end = atomic_load(&ending);     /* SIGTERM came: refused for that, or perhaps, so the marker stays for the next start */
+            if (owned || (rc == -2 && end)) {}
             else if (rc == -2) fprintf(stderr, "light ring live: the last run left the ring lit, but the Echo's own shows (or comes) now: left to it\n");
             else if (!rc) fprintf(stderr, "light ring live: what the last run left on the ring is dark again\n");
             else fprintf(stderr, "light ring live: cannot darken what the last run left (%s)\n", strerror(e));
-            if (!marked && rc != -1) unlink(marker_path);     /* a failed write: the next start tries again */
+            if (!marked && rc != -1 && !(rc == -2 && end)) unlink(marker_path);     /* a failed write: the next start tries again */
         }
         int rot = ring_rotation(-1), lvl = level_fn ? level_fn() : 100, next, flashing = 0;
         float seen[MAX_LEDS][3]; struct ring_light rl; memset(&rl, 0, sizeof rl);
@@ -657,7 +664,7 @@ static void *writer(void *arg)
         if (content || owned) {
             if (quit && held) owned = 0;    /* ending while the Echo's own shows: never written over */
             else if (hold_fn && hold_fn() && !quit) {    /* the Echo's own pattern, or muted: hands off, ledcontroller writes */
-                if (!held) fprintf(stderr, "light ring live: the Echo's own pattern shows, live waits\n");
+                if (!held) LOGT(LOG_LIGHTS, "light ring live: the Echo's own pattern shows, live waits\n");
                 held = 1; next = next < CHECK_MS ? next : CHECK_MS;
                 owned_now = 0;                  /* the ring is ledcontroller's meanwhile: SIGTERM leaves it alone */
             }
@@ -718,7 +725,9 @@ static void *writer(void *arg)
                 }
                 if (need && (wrc = frame_write_guarded(want, content, yg2, &werr)) == -2) { need = 0; next = 5; }
                 if (need && !wrc) atomic_store(&owned_gen, yg2);
-                else if (armed) { owned_now = 0; atomic_store(&owned_gen, og_was); }    /* not written: as before it */
+                /* not written: as before it.  Not once SIGTERM refuses our frames: on_term may be reading these right now,
+                 * and took a ring still lit by the frame before for not ours (a yield still shows in yield_gen) */
+                else if (armed && !atomic_load(&ending)) { owned_now = 0; atomic_store(&owned_gen, og_was); }
                 if (need) {
                     last_write = last_check = now;
                     if (wrc) {
@@ -733,9 +742,9 @@ static void *writer(void *arg)
                         failed = 0;
                         snprintf(text, sizeof text, "%s", want);
                         if (frame_read(seen_back, sizeof seen_back)) seen_back[0] = 0;
-                        if (content && !owned) fprintf(stderr, "light ring live: on the ring (level %d)\n", lvl);
+                        if (content && !owned) LOGT(LOG_LIGHTS, "light ring live: on the ring (level %d)\n", lvl);
                         if (!content) {
-                            fprintf(stderr, "light ring live: dark, the ring is ledcontroller's again\n"); text[0] = 0;
+                            LOGT(LOG_LIGHTS, "light ring live: dark, the ring is ledcontroller's again\n"); text[0] = 0;
                             if (quit) { unlink(marker_path); marked = 0; }      /* a clean end: nothing left */
                         }
                         owned = content;
@@ -758,8 +767,7 @@ static void *writer(void *arg)
         if (!content && !owned) next = 1000;    /* nothing of ours: a change pokes the thread awake anyway */
         pthread_mutex_lock(&lock);
         if (!dirty) {
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += (long)next * 1000000L; ts.tv_sec += ts.tv_nsec / 1000000000L; ts.tv_nsec %= 1000000000L;
+            struct timespec ts = mono_in(next);
             pthread_cond_timedwait(&cv, &lock, &ts);
         }
         dirty = 0;
@@ -788,8 +796,13 @@ static char *slurp(const char *file, size_t max, size_t *n)
  * there */
 static void on_term(int sig)
 {
-    /* Not under write_lock (an async handler may not wait): a writer's write already past its guard can still land
-     * after this one, and leave ours lit with the marker gone; one write's window, ~15 ms */
+    /* The writer runs on until the process ends: its next frame (an effect that moves, a fade) landed after the dark one
+     * and stayed lit, with the marker gone.  So none begins from here on, and one under way is waited
+     * for: 50 ms at most, since this may have interrupted the writer itself (no write_lock in a handler) */
+    if (getpid() == our_pid) {
+        atomic_store(&ending, 1);
+        for (int i = 0; i < 50 && atomic_load(&writing); i++) nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+    }
     if (!acs && owned_now && !atomic_load(&yielding) && atomic_load(&yield_gen) == atomic_load(&owned_gen) && getpid() == our_pid) {
         size_t dn = strlen(dark_text);
         if ((per_led ? leds_put(dark_text, dn, 1) : frame_put(dark_text, dn)) == (ssize_t)dn) unlink(marker_path);
@@ -957,7 +970,7 @@ void ringlive_shutdown(void)
     if (!avail) return;
     pthread_mutex_lock(&lock);
     quitting = 1; poke();
-    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
+    struct timespec ts = mono_in(1000);
     while (quitting != 2 && !pthread_cond_timedwait(&cv, &lock, &ts)) {}
     pthread_mutex_unlock(&lock);
 }
