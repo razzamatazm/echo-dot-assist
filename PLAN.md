@@ -450,6 +450,14 @@ Run in this order. Each step says what it proves.
       in the repository, they told a web page the build.  Left open: DNS rebinding (no Origin; docs/SECURITY.md).
       Open: a page behind a proxy is such a page too: no notes of Echos it is not logged in to, and no way to find an
       Echo at the address its router newly gave it (a fixed one the page knows, and asks there).
+- [x] A login only from the Echos' own pages (web.c `login_from`, 2026-12-28, GHSA-cwx7-fxfw-cr5f): `POST /api/login` was
+      taken from any web site's page.  Now 403 `why` "origin" ahead of `login_ask` (nothing armed, no contest), unless
+      there is no Origin, it is a private address or a home's name (`home_name`), `Sec-Fetch-Site` is same-origin, or Origin's host
+      is Host's (the port too where it is ours).  A proxy over plain HTTP must hand on Host; a page under a public name cannot log in to other
+      Echos.  Left open: DNS rebinding.  `/api/vouch/nonce` and `/login` stay open to any page (a page under a public name
+      gets into the members by them), so they keep nothing for strangers: the nonce carries its time and a MAC
+      (`nonce_make`; eight places were pushed out by anyone), refusals are logged once a minute without their words.
+      `tests/fake_web.py`, `tests/fake_ha_arbitration_rounds.py`.
 - [~] Ducking depth and multi press (2026-11-08): `DUCK` (a sixth, -15.6 dB) was fixed; the setting `music_duck` (0..60 dB, default 16,
       about the old 15.6) is the target of `music_duck()`'s glide in sendspin.c and a2dp.c, read through `settings_duck_gain()` (any thread).
       Reason: over a loud audiobook 15.6 dB left too little voice for STT. Setting `multi_press` (off): the action button pressed
@@ -1680,6 +1688,11 @@ Run in this order. Each step says what it proves.
       margin do not feed the gain either (`micgain` `talker_min_db`). Voiced frames peak ~5 dB over their rms, so others
       are left out from ~17/14/11 dB under; a command 6 dB quieter than its keyword still counts. Our own sounds stop the
       clock (`mic_gain.hold`). HA's VAD stays on: only ever sooner.
+      The wake word again while the request is open (#487, 2026-12-28; main.c `trigger`): the pause begins anew; where the
+      talker was not heard since that word began (said too softly, and so likely the command after it), the 300 ms of
+      talker too. `trigger` runs only once the word was detected (and its round is over), and a soft word does not stop
+      the pause: aggressive's 0.45 s is over before a word of ~0.6 s is, normal's 0.7 s nearly so; the run is THINKING
+      then, cancelled and begun anew as before. Not tried on an Echo.
       Ending: `VoiceAssistantAudio end=true` only (`proto->end`, `end_audio`): aioesphomeapi maps it to
       `handle_stop(False)` -> HA `_stop_pipeline` (audio queue closed, STT goes on); `VoiceAssistantRequest start=false`,
       which `stop()` also sends, is `handle_stop(True)` -> `_abort_pipeline` (task cancelled). Wyoming: none.
@@ -5172,6 +5185,10 @@ Run in this order. Each step says what it proves.
       `$STAGE/ok`: `on_echo` reads an answer.  `tests/unit/uninstall_boot_test.sh` (14 cases; the TWRP probe and the
       5 min bound each fail it when broken).  Open: athena and cupcake (`install-system.sh`, STOCK_APPS_OUT too) only
       print that a wipe is needed; whether their uninstall shows the same crashes is not seen.
+- [x] The Dots' uninstall from a folder that has built nothing (2026-12-27): `install-system.sh --uninstall` pushed
+      `$OUT/otatool`, and adb ends at a file that is not there.  Now the Echo's own from `/system/hassmic` first, as
+      `install-boot.sh` takes it, and the folder's over it where there is one (`make unit-uninstall_boot`).  Open: not
+      run on a Dot.
 - [x] The guided setup in a path with a space (2026-12-27): it stopped before its first step, for make's sake, also with
       the release build, which compiles nothing. Now only a build here stops (`build_path_ok`, asked by
       `build_mode_set`, by `build_binaries` before make and by setup.sh where the tools step was passed over), a build
@@ -5889,6 +5906,14 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       2026.11.26.115857 with 75 files, `init.rc` importing `/init.firebreak.rc` and `/init.hassmic.rc`, and the port answering a
       voice request ten minutes after the boot.  The route has run on one Dot from end to end; the other Dots, an older unit's
       firmware upgrade and bootloader step, and `stock`'s slot B have not been seen.
+
+- [ ] **A guided setup (PR #431, 2026-12-25).**  `devices/cannoli/setup.sh`: gamer-firebreak's checkout and udev rules, the
+      newest release's layer (held to the SHA-256 GitHub lists), the wiring, `firebreak unlock --overlay` on the person's own
+      terminal, then the satellite, the Wi-Fi, preset and fixed address.  Asked: the release's layer or one built here
+      (`port-bundle.sh` with `STUBS=1`, `overlay.py pack`, the owner's key in it); the Wi-Fi typed on the PC (root's
+      `wifi.sh join` by the settings page's request, over adb) or from a phone.  No `ROOTED_SKIP`: root alone does not
+      say the port is there (`port_there`: the model and `/system/hassmic/VERSION`), and a Dot rooted without the layer goes through
+      gamer-firebreak again.  Checked with stand-ins only (`make unit-setup_firebreak`).  Not yet: any run on a Dot.
 
 ## Plugins — 2026-11-18
 
@@ -8161,10 +8186,20 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       -22.56/-23.66/-23.64, 20 cm -23.51/-23.39/-22.76), std 0.07-0.11 a run; brownie's music_latency_ms 47.  A
       session before it with 30 s of stream first: each run slid from -35 to -24 ms, an exponential of tau 19-21 s
       (rms 0.02-0.08 ms): mixsteer's glide onto the count, still under way at the first chirp (~-14 ms of it left).
-- [ ] **On a Dot.**  Voice (the wake word, echo cancellation in a room, a reply), the buttons and the mute switch in
-      use, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
+- [x] **Guided setup** (PR #456, 2026-12-25 to 28): `devices/brownie/setup.sh` on `scripts/lib/firebreak.sh`, the steps it
+      shares with cannoli's, and one of its own, `unlock --check` (the wires tried, nothing written).  Its first
+      version, with the same order of steps, a pinned gamer-firebreak (73b402c) and the layer packed on the PC from the
+      release's signed bundle (byte-identical to the published one, 2026.12.25.032604), installed two Echo Dot 4s:
+      the author's, from Arch Linux, and one other person's (reported on the PR).  `make unit-setup_firebreak`.  Not
+      yet on a Dot in the shared form: the published layer fetched, a layer built here, the Wi-Fi typed on the PC.
+- [x] **On that second Dot: voice** (2026-12-26, read from Home Assistant).  "Alexa" from another Echo in the same room:
+      heard with nothing playing and over a radio stream at volume 30 (one try each), question transcribed, reply
+      played.  Seven spoken requests in Spanish over two days transcribed and handled.  Announcement, volume, equalizer, ring light, the
+      microphones' switch entity and Music Assistant playback taken and reported back; no disconnect from Home Assistant in the 20 h read.
+- [x] **On a Dot: the basic functions** tried by the maintainer and working (reported 2026-12-28).
+- [ ] **On a Dot.**  The wake word from across a room and over loud music, the live ring on the driver fitted, Wi-Fi motion loaded, push updates, adb over Wi-Fi, the rollback, Amazon
       downloads.  Then the volume curve on a MAX98396 board (board_vol_brownie's unit has the TAS5805M), the speaker gain's ceiling by ear on both amplifiers, the call channels and
-      mSBC (cannoli's taken), the recovery's download once released, and any Echo Dot 4 but that one.
+      mSBC (cannoli's taken), Bluetooth audio, the recovery's download.
 
 ## The reset by the button switched off (issue #429, 2026-12-25)
 
