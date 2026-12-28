@@ -3291,6 +3291,21 @@ Run in this order. Each step says what it proves.
         light's FD under `make -j unit` (4 cores; the writer stalled 200 ms or more there, not explained; the same run's
         effect counted 15 frames in 1 s): it now watches the frames for a value in between and for dark no sooner than
         300 ms (a load only makes it later).
+      - Home Assistant's flash of "Light ring" and its effect "Blink" stayed dark (2026-12-28): in the dark half nothing
+        lit was the ring's end for the writer, which handed it back and slept 1 s, their whole period, so it woke in the
+        dark half every time.  A light that flashes or runs an effect with something to show now counts as ours in its
+        dark moments too (`light_moves`, as an animation's dark frames already did): no hand-back and no log line a
+        blink, and SIGTERM and the Echo's own patterns find it as any light of ours.  An idle ring, a Blink at
+        brightness 0 included, still has the writer look once a second.  `ringlive_test.c`: both lit, dark and lit
+        again (never lit again on the old code, the writer slowed by 220 ms a frame too), and the idle looks counted.
+        A change of the light also wakes the writer now (`light_set` in proto_esphome.c): asleep for its second, it lost
+        up to half of what a 2 s flash has lit (`fake_ha_ring_live.py`: 0.99 s lit, 0.60 s without the wake).
+        On the PC only, not tried on an Echo.
+- [x] Light ring live, written over right after its write (2026-12-27): what is read back after a frame is what later looks
+      are compared with, so a frame of ledcontroller's that landed between the two was taken for ours and stayed, for a
+      picture that stands still.  What reads back is scaled by the unit's calibration, so it cannot be compared with
+      what was written: the same frame is written once more at the next check (200 ms), until it reads the same twice.
+      One write more per still picture.  `make unit-ringlive` lands a frame there every time.  Not seen on an Echo.
 - [ ] Idea (the user, 2026-11-12): the Echo's own patterns overridden from Home Assistant, e.g. "Thinking" red when
       the speaker is recognised as one person, green as another.  The live ring would draw the slot itself (a design
       of the library, or stock's look in another colour), at once, mid-request.  An action `light_ring_override` (slot,
@@ -8213,3 +8228,26 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       `multi_press` on a single press is told 450 ms late.  An approved browser's wait gets that late press: kept from it
       too, a plugin's install right after a Drop In ignored the button (`fake_plugins_sync.py`, CI).  In `tests/fake_ha_timer_sound.py`.
 - [ ] On an Echo: not tried.
+
+## A timer that ends during an answer (PR #485, 2026-12-28)
+
+- [x] The ring time ran from the timer's end while its sound waited for the answer: with a ring time shorter than the rest
+      of the answer nobody heard it.  It now begins with the first sound (`ring_heard`).
+- [x] Home Assistant's media is SPEAKING too, so a ring waited for the end of a radio stream, and with the above it would
+      have come then, however late.  The ring now waits only for a request, a reply or an announcement (`run_open`, what
+      `duck.c` goes by) and sounds over media.  In `tests/fake_ha_esphome_timers.py`.
+- [ ] On an Echo: not tried, the ring over `play_media` (the mixer's Earcon stream beside the TTS stream) neither.
+
+## Setup on Windows with Python before 3.13 (2026-12-28, #474)
+
+- [x] The Dot 2's release bundle had passed the signature check when unpacking stopped at the first file.
+      Windows has `os.fchmod` only from Python 3.13 on.  Where it is missing, `scripts/otatool.py` sets the mode by
+      name.  `tests/otatool_test.sh` installs the C tool's bundle with and without `os.fchmod`.
+
+## Setup without unzip (2026-12-28, #474)
+
+- [x] With the release build the Dot 2, Dot 3, Echo 2 and Echo Input needed `unzip` for one file only, magiskpolicy out of
+      Magisk's APK (`magiskpolicy_get`).  `scripts/zipmember.py` reads it now, from a file as from a server: out of the real
+      APK byte for byte the pinned one, and the Shows' adbd over HTTP as before.  `make unit-setup_space` has an `unzip`
+      that only fails.
+- [ ] On Windows: not tried.
