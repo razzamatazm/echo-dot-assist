@@ -5157,6 +5157,12 @@ Run in this order. Each step says what it proves.
       `$STAGE/ok`: `on_echo` reads an answer.  `tests/unit/uninstall_boot_test.sh` (14 cases; the TWRP probe and the
       5 min bound each fail it when broken).  Open: athena and cupcake (`install-system.sh`, STOCK_APPS_OUT too) only
       print that a wipe is needed; whether their uninstall shows the same crashes is not seen.
+- [x] The guided setup in a path with a space (2026-12-27): it stopped before its first step, for make's sake, also with
+      the release build, which compiles nothing. Now only a build here stops (`build_path_ok`, asked by
+      `build_mode_set`, by `build_binaries` before make and by setup.sh where the tools step was passed over), a build
+      chosen on Linux does not count on Windows, and the progress file is quoted where setup.sh uses it. `make
+      unit-setup_space`: a dry run to the last step, the progress file, the release fetched, checked and packed for an
+      update, a build refused, however it was chosen. Open: not run with an Echo.
 - [x] Echo Shows' screen UI from the system partition (issue #122, PR #123, 2026-11-04, M0ebiu5's cronos, main at
       5fb7c70): installed by the guided setup, the UI's app_process died at every start and hassmic started it again;
       only the band showed.  logcat: `UnsatisfiedLinkError: dlopen failed: library "/system/hassmic/libhmui.so" needed
@@ -8186,3 +8192,24 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [x] By reading only: audio_android (forward: "player does not consume", a sound cut off), btout (a route that failed
       tried again late), a2dp and sendspin (the output closed late), davs (a login code run out at once), plugin's waits.
 - [ ] On an Echo: none of it tried.
+
+## Plugins switched off and on again quickly are no crash (2026-12-28)
+
+- [x] Found while reviewing PR #471.  `launcher_message` judged a stop when the process was gone: wanted and with a
+      reason = a crash.  Plugins (or community plugins, or the plugin's own switch) off and on again before that made it
+      wanted with "switched off" as the reason: a crash counted, the start 1 s late, and five times in ten minutes
+      switched a healthy plugin off.  Its own switch reset the count at each turn and so never got to five.  Now `stop`
+      decides it (`fault`).  In `make unit-plugin_broker`, each way six times, and what the plugin did itself still counts.
+- [ ] On an Echo: not tried.
+
+## The press that ends a ring lets no browser in (PR #469, 2026-12-27)
+
+- [x] `on_action` offered every press to `web_approve` first: a login armed beside a ringing timer or a call was approved
+      by the press on the ring, and the ring went on.  Now such a press serves no wait (`press_ends`), and the login ends
+      as "busy"; an approved browser's wait stays armed.
+- [x] A ring or a call that ends without a press.  Looked at only in the instant of the press, a login asked for during
+      the ring was approved by a press 0.3 s after the timer was cancelled (PC build).  Now the end of the ring or the
+      call ends that login (`web_rang`), and a press up to 2 s after it (`RANG_MS`) still approves no login: with
+      `multi_press` on a single press is told 450 ms late.  An approved browser's wait gets that late press: kept from it
+      too, a plugin's install right after a Drop In ignored the button (`fake_plugins_sync.py`, CI).  In `tests/fake_ha_timer_sound.py`.
+- [ ] On an Echo: not tried.

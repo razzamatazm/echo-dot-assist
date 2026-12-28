@@ -2,6 +2,22 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-28 — Plugins switched off and on again quickly stay on
+
+- **Switching plugins off and on again quickly no longer counts as a crash of the plugin.** Five times within ten
+  minutes switched off a plugin that had nothing wrong with it. It now also starts again at once instead of a second later.
+
+## 2026-12-27 — The guided setup runs in a folder with a space in its path
+
+- **A Windows user called "Anna Smith" can run the setup from their own folder.** It stopped at once in any folder with a
+  space in its path. Only a build on your own PC still needs a path without one, and the setup says so when you choose it.
+
+## 2026-12-27 — The press that ends a ring lets nobody in
+
+- **A press that ends a timer's or an alarm's ring, or a call, no longer lets a browser into the settings page.** A browser that asked to be let in at that moment was approved by
+  that press, and the ring went on. Now the press ends the ring, that browser is refused, and it gets in with a press of its own.
+  The same when the ring or the call ends by itself and your press comes a moment late.
+
 ## 2026-12-27 — A router that ignores ping no longer makes an Echo leave the Wi-Fi
 
 - **While Home Assistant is off, an Echo behind a router that ignores ping stays on the Wi-Fi.** It took the silence for a
