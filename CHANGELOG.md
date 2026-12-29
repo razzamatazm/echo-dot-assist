@@ -2,6 +2,28 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-29 — A reply that failed at first is fetched again
+
+- **A streamed reply that fails to load while Home Assistant still works on the answer is no longer lost.** If that
+  happened before any of it played, the Echo stayed silent. It now asks for the reply again once the answer is complete.
+- **The wake word and the action button also cancel a reply that is being fetched a second time.** Before, it could start
+  playing into your next request.
+
+## 2026-12-29 — Announcements in FLAC
+
+- **Home Assistant's announcements in FLAC play** (they were refused: only WAV and MP3 did), as Voice PE plays them.
+  Voice Alarms (hass_alarm) rings its alarms that way, streamed as they play, so its alarms and reminders now ring on
+  the Echo too.
+- FLAC and MP3 with an ID3 tag in front play (the tag is skipped); a FLAC that says it has more than two channels is
+  refused at once, and a FLAC's seek table (of no use on a stream) no longer costs the Echo memory.
+
+## 2026-12-28 — A local certificate authority for Home Assistant media
+
+- **Keep HTTPS checks on when you run your own certificate authority.** Under **System › Home Assistant media**,
+  import its public certificate and give the HTTPS address Home Assistant uses for replies and announcements.
+  The Echo trusts that authority only for media from that host and port. See
+  [Home Assistant on HTTPS](docs/wiki/Music-and-volume.md#home-assistant-on-https) for supported certificates (#490).
+
 ## 2026-12-28 — Settings page: a web site can no longer simply ask for a login
 
 - **Security: a web site open in a browser on your network could ask an Echo for a login.** The ring showed the usual login,

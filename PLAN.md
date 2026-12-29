@@ -3898,6 +3898,17 @@ Run in this order. Each step says what it proves.
       3 s, 3 MB POSTed to a server that reads late).
       Open: on an Echo, Amazon's login and download (davs.c) with the new client, an online update, a real HA on
       "Modern".
+- [~] Local CA for Home Assistant media (#490). `media_ca.c` keeps one host, port and public CA in `state/media_ca`,
+      outside settings exports. Any approved browser previews the fingerprint and saves or removes it (it can
+      switch the check off altogether too). An import refuses a CA that is expired,
+      too weak or has Name Constraints. `https.c` borrows one snapshot per transfer; `http.c` drops the CA on a
+      change of origin and refuses a downgrade. No change to system trust or to mbedTLS's handling of critical extensions.
+      PC: `unit-http` with separate local and system roots and two TLS versions, `fake_web.py` for the signed API,
+      `fake_ha_esphome.py` for announcements.
+      Open: run the import and playback on an Echo. The fixed local build in #490 predates the settings page change.
+      Open: CAs with Name Constraints (the one in #490) are refused until mbedTLS enforces them:
+      https://github.com/Mbed-TLS/mbedtls/pull/11027, not merged and not for 3.6 (2026-12-29). Then drop the refusal
+      in `tls.c` (`ca_ext`, `tls_ca_parse`) and its words in the wiki.
 - [x] Frozen at the first wake word after 18.6 h (2026-10-13, GitHub issue #31; Echo Dot 3 on 2026.10.12.210015, up
       ~24 h): wake word, wake sound, listening ring, then nothing; buttons dead (action logged, not acted on), no
       pipeline timeout, power cycle needed. HA ran a whole pipeline meanwhile. The log's last hassmic lines: `whisper:
@@ -8286,3 +8297,31 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       APK byte for byte the pinned one, and the Shows' adbd over HTTP as before.  `make unit-setup_space` has an `unzip`
       that only fails.
 - [ ] On Windows: not tried.
+
+## Announcements and media in FLAC (PR #281, 2026-12-29)
+
+- [x] `play_flac` (`proto_esphome.c`): dr_flac on the socket, forward only, one or two channels, seek tables passed over.
+      dr_flac asks again after a short read: past the read limit a reply whose rest came late played whole and then
+      whole again at `TTS_END`, so the first end or failed read ends the stream (`ended`; `fake_ha_esphome.py`, the
+      rest late and never).
+- [x] On an Echo Dot 2 (biscuit, trial build, `play_media` over its API): the build before refused FLAC.  Now 4 s in
+      44.1 kHz stereo, 24 bit, with a cover and a seek table, behind an ID3 tag: 4.2 s each; paced in real time 4.6 s;
+      a stop within 0.1 s; six channels refused; a stall ends after one limit of 15 s and the next file plays.
+- [x] Voice Alarms' own streams (hass_alarm's `stream_builtin` and `stream_ffmpeg`, 15 s each, paced and ramped, sent
+      from the PC) on that Dot, listened to: both fine, the compressed one too.
+- [ ] On an Echo: an announcement through Home Assistant and a streamed reply in FLAC not tried.
+- [x] A FLAC that ends inside its metadata was reported as played, with nothing heard (dr_flac opens it all the same):
+      an end by the time it is open is a failure now (`fake_ha_esphome.py`, cut inside its seek table).  Playback still
+      begins at the header, not at the first samples: a reply stalled between the two was lost, as an MP3's is.
+- [x] A streamed reply whose fetch failed before its audio began (no answer, a 404, an MP3 stalled ahead of its first
+      frame, a FLAC inside its metadata) was not fetched again at `TTS_END`: `tts_expected` stayed set for a job that
+      never began.  `media_thread` clears it (`fake_ha_esphome.py`, `/headstall.mp3` and a 404 with nothing played since).
+      "<wake word>, stop" during such a wait plays nothing: the wake word cancels the fetch (tested; Pryon reports
+      "stop" only behind the wake word, so the PC's bare SIGHUP there is no case of an Echo's).  In the second fetch it
+      did not: the failed one had left the Echo idle, so the wake word opened a run beside it and the old reply played
+      into that.  `EV_TTS_END` puts it back to THINKING (local wake word only; `-w remote` not tried).
+- [ ] The same where `TTS_END` came before the fetch failed: nothing asks again, whatever the format.
+- [ ] A reply refused as busy is lost if the media it waited for is stopped before its audio (`media_stop_early` leaves
+      `tts_expected` set).
+- [ ] A reply fails, a new wake word opens a run, then the old run's `TTS_END` comes: the old reply plays into the new run
+      (on the PC; whether Home Assistant still sends it then is not known).
