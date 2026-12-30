@@ -8,6 +8,7 @@
 # other workflow, so nothing would be built.  The key can also push workflow files, which every merge of the project
 # may bring, and the project's release tags (v*), which build.yml's checks need.  A merge that conflicts is left out
 # (the other branch still goes) and the run fails, which GitHub mails: merge that one by hand, then push.
+# A commit on the fork's main or release that is neither the project's nor crumpet's fails the run too (see below).
 # Only in a fork: in the project itself (UPDATE_REPO) it does nothing.
 name: fork-sync
 
@@ -50,6 +51,22 @@ jobs:
           git push -q origin "refs/tags/v*:refs/tags/v*"
           git rev-parse -q --verify origin/crumpet > /dev/null || { echo "::error::no branch crumpet in this fork"; exit 1; }
           failed=
+          # A commit made on the fork's main or release itself reaches only that branch: a crumpet fix committed to main
+          # (2026-12-27) never got to release, whose next upstream merge brought a test that wanted it, and the release
+          # build failed.  Every commit there must be the project's or crumpet's; one of neither (by patch id, so a
+          # commit cherry-picked onto crumpet afterwards counts as crumpet's; empty ones, such as a rebuild, pass) fails
+          # the run, after the merges, by name.
+          base=$(git merge-base origin/crumpet upstream/main)
+          known=$(git log -p --no-merges "$base..origin/crumpet" | git patch-id --stable | cut -d' ' -f1)
+          for b in release main; do
+              git rev-parse -q --verify "origin/$b" > /dev/null || continue
+              for h in $(git rev-list --no-merges "origin/$b" --not "upstream/$b" origin/crumpet); do
+                  p=$(git show "$h" | git patch-id --stable | cut -d' ' -f1)
+                  [ -z "$p" ] || printf '%s\n' "$known" | grep -qx "$p" && continue
+                  echo "::error::$b: commit $(git log -1 --format='%h %s' "$h") is neither the project's nor crumpet's: cherry-pick it onto crumpet (the sync then takes it to both branches)"
+                  failed=1
+              done
+          done
           # release first: a run that stops half way leaves the channel people are on newest
           for b in release main; do
               if git rev-parse -q --verify "origin/$b" > /dev/null; then git checkout -q -B "$b" "origin/$b"
