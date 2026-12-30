@@ -79,6 +79,7 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 #include "a2dp.h"
+#include "display.h"
 #include "logread.h"
 #include "adbwifi.h"
 #include "arb.h"
@@ -185,7 +186,10 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE };
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK, KEY_BT_LEAVE,
+       /* the clock display (display.h): the entities of its settings, and the action that puts text on it */
+       KEY_CLOCK_ON, KEY_CLOCK_LEVEL, KEY_CLOCK_MODE, KEY_CLOCK_TIMERS, KEY_CLOCK_AUTO, KEY_CLOCK_12H,
+       KEY_CLOCK_SHOW };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -210,6 +214,23 @@ static __thread int reply_fd = -1;      /* the client whose request this thread 
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
                                          * was asked for, whose RUN_START ends that (TCP keeps the order) */
 static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
+/* Playback can finish or be cut before the reply's RUN_END (#493).  Home Assistant ends that run before the one asked for
+ * since says anything (assist_satellite's _cancel_running_pipeline waits for it), so until its RUN_END every event is the
+ * replaced reply's and is dropped; a RUN_START, should that end never come, is the new run's.  A run beside a reply
+ * (-w remote, core_run_over) is asked for only after the reply's RUN_END: nothing outstanding then */
+static enum { REPLY_NONE, REPLY_OPEN, REPLY_REPLACED } reply_run;   /* lock held */
+/* lock held: runs we left (cancelled, stopped) and replaced before their RUN_START came.  It can still come after the next
+ * request, and nothing in it says whose it is.  Home Assistant ends such a run on our abort: RUN_START, at most the starts
+ * of its stages, RUN_END; one aborted before it began says nothing at all (assist_pipeline/run.py end()).  So with one of
+ * these outstanding a run that ends with nothing told is taken for the one left, and the next RUN_START is waited for, which
+ * follows at once: Home Assistant begins the next run as the old one has ended.  Not for good: it also ends the current run
+ * so itself, for an announcement or a question (assist_satellite/entity.py _cancel_running_pipeline), hours later perhaps
+ * and with nothing played here (do not disturb).  No RUN_START within LEFT_WAIT_MS: that end was the current run's (tick).
+ * Dropped for good, it left -w remote deaf: a stream to nobody, no run asked for (a review) */
+static int runs_left;
+static long long left_until;            /* lock held: now_ms by when the RUN_START is to follow a dropped RUN_END, 0: none dropped */
+enum { LEFT_WAIT_MS = 3000 };
+static int run_seen = 1;                /* lock held: the run asked for last has been heard of (its RUN_START, or what it told) */
 static int tts_streamed;                /* lock held: INTENT_PROGRESS took the reply.  Its TTS_END can come after
                                          * played() cleared tts_expected, even after start_run() asked for a follow-up.
                                          * Keep it until RUN_START unless the fetch failed (media_thread) */
@@ -600,6 +621,9 @@ static void timer_end_text(char *out, size_t cap, long long left_ms)    /* lock 
 /* Home Assistant's select "Wake sound", by core_wake_sound's value (settings.c's are off, on, auto) */
 static const char *const wake_sound_names[3] = { "Off", "On", "Automatic" };
 static int listed(int key);
+/* what the clock face shows, in settings.c clock_face_values' order, named as the settings page does (web/app.js) */
+static const char *const clock_face_names[] = { "Time", "Time and temperature" };
+
 static void send_setting(int key)       /* lock held */
 {
     if (!listed(key)) return;
@@ -693,6 +717,12 @@ static void send_setting(int key)       /* lock held */
     case KEY_ASSIST_VOLUME: case KEY_SOUNDS_VOLUME: case KEY_TIMER_VOLUME: case KEY_CALL_VOLUME:     /* VOL_* order */
         pb_float(&b, 2, core_kind_volume(key - KEY_ASSIST_VOLUME, -1)); send_state(NUMBER_STATE, &b); break;
     case KEY_LED_BRIGHTNESS: { int v = core_led_brightness(-1); if (v >= 0) { pb_float(&b, 2, v); send_state(NUMBER_STATE, &b); } } break;
+    case KEY_CLOCK_ON: pb_uint(&b, 2, display_on(-1)); send_state(SWITCH_STATE, &b); break;
+    case KEY_CLOCK_LEVEL: pb_float(&b, 2, display_level(-1)); send_state(NUMBER_STATE, &b); break;
+    case KEY_CLOCK_MODE: pb_str(&b, 2, clock_face_names[display_mode(-1)]); send_state(SELECT_STATE, &b); break;
+    case KEY_CLOCK_TIMERS: pb_uint(&b, 2, display_timers(-1)); send_state(SWITCH_STATE, &b); break;
+    case KEY_CLOCK_AUTO: pb_uint(&b, 2, display_auto(-1)); send_state(SWITCH_STATE, &b); break;
+    case KEY_CLOCK_12H: pb_uint(&b, 2, display_12h(-1)); send_state(SWITCH_STATE, &b); break;
     case KEY_SCR_AUTO: pb_uint(&b, 2, settings_on("screen_brightness_auto")); send_state(SWITCH_STATE, &b); break;
     case KEY_SCR_LEVEL: case KEY_SCR_ADJUST:
         pb_float(&b, 2, settings_get(settings_find(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust")));
@@ -870,6 +900,38 @@ static void send_light_entities(void)
     { PB(b, 160); pb_str(&b, 1, "led_brightness"); pb_fixed32(&b, 2, KEY_LED_BRIGHTNESS); pb_str(&b, 3, "LED brightness");
       pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 0); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
       pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
+    /* the clock display's two (display.h): a switch and a number, always where the model has the matrix */
+    if (listed(KEY_CLOCK_ON)) {
+        { PB(b, 160); pb_str(&b, 1, "clock_display"); pb_fixed32(&b, 2, KEY_CLOCK_ON); pb_str(&b, 3, "Clock display");
+          pb_str(&b, 5, "mdi:clock-outline"); send_msg(LIST_SWITCH, &b); }
+        { PB(b, 160); pb_str(&b, 1, "clock_brightness"); pb_fixed32(&b, 2, KEY_CLOCK_LEVEL); pb_str(&b, 3, "Clock brightness");
+          pb_str(&b, 5, "mdi:brightness-6"); pb_float(&b, 6, 0); pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1);
+          pb_str(&b, 11, "%"); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
+    }
+    /* the rest of the clock display's: the face, the timers over it, the level's auto, and the action */
+    if (listed(KEY_CLOCK_MODE)) {
+        { PB(b, 160); pb_str(&b, 1, "clock_face"); pb_fixed32(&b, 2, KEY_CLOCK_MODE); pb_str(&b, 3, "Clock face");
+          pb_str(&b, 5, "mdi:clock-outline");
+          for (int i = 0; i < 2; i++) pb_str(&b, 6, clock_face_names[i]);
+          pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+        { PB(b, 160); pb_str(&b, 1, "clock_timers"); pb_fixed32(&b, 2, KEY_CLOCK_TIMERS); pb_str(&b, 3, "Timers on the clock");
+          pb_str(&b, 5, "mdi:timer-outline"); send_msg(LIST_SWITCH, &b); }
+        { PB(b, 160); pb_str(&b, 1, "clock_12h"); pb_fixed32(&b, 2, KEY_CLOCK_12H); pb_str(&b, 3, "12-hour clock");
+          pb_str(&b, 5, "mdi:clock-digital"); send_msg(LIST_SWITCH, &b); }
+    }
+    if (listed(KEY_CLOCK_AUTO)) {
+        { PB(b, 160); pb_str(&b, 1, "clock_auto_brightness"); pb_fixed32(&b, 2, KEY_CLOCK_AUTO); pb_str(&b, 3, "Clock auto brightness");
+          pb_str(&b, 5, "mdi:brightness-auto"); send_msg(LIST_SWITCH, &b); }
+    }
+    /* a service's listing has no name of its own: field 1 is it, Home Assistant makes the action's id of it
+     * (esphome.<node>_clock_show); the args are field 3, their types api.proto's ServiceArgType (3 string, 1 int) */
+    if (listed(KEY_CLOCK_SHOW)) { PB(b, 256); PB(arg, 64);
+        pb_str(&b, 1, "clock_show"); pb_fixed32(&b, 2, KEY_CLOCK_SHOW);
+        pb_str(&arg, 1, "text"); pb_uint(&arg, 2, 3); pb_msg(&b, 3, &arg);
+        arg.n = 0; arg.over = 0; pb_str(&arg, 1, "hold"); pb_uint(&arg, 2, 1); pb_msg(&b, 3, &arg);
+        pb_str(&b, 5, "Text on the clock display: a temperature (\"21\u00b0C\"), an icon's name (sun, cloud, partly, rain, "
+                        "storm, snow, fog), or both; hold: seconds, 0 keeps it for the clock face \"Time and temperature\"");
+        send_msg(LIST_SERVICE, &b); }
     /* the Echo Show's backlight as stock's Display settings: adaptive (Amazon's lux curve, shifted by the adjustment) or
      * a level of its own (settings.c backlight_auto; root's main.sh sets Android's settings from state/config) */
     if (listed(KEY_SCR_AUTO)) {
@@ -921,6 +983,9 @@ static int listed(int key)
     case KEY_AMBIENT_TEMP: return ambtemp_present() && settings_on("ambient_temperature");
     case KEY_AUDIO_JACK: return jack_present() && settings_on("audio_jack");
     case KEY_LED_AUTO: return have_auto;
+    case KEY_CLOCK_ON: case KEY_CLOCK_LEVEL: return display_present();
+    case KEY_CLOCK_MODE: case KEY_CLOCK_TIMERS: case KEY_CLOCK_12H: case KEY_CLOCK_SHOW: return display_present();
+    case KEY_CLOCK_AUTO: return display_present();
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
@@ -1314,6 +1379,28 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == NUMBER_COMMAND && key == KEY_LED_BRIGHTNESS) {                  /* a level of its own: auto off, or it moves */
         core_led_brightness(num < 0 ? 0 : (int)lroundf(num)); settings_save(); send_setting(KEY_LED_AUTO); send_setting(key); return;
+    }
+    else if (type == SWITCH_COMMAND && key == KEY_CLOCK_ON && listed(key)) {         /* the display's own: settings.c saves it */
+        display_on(on); settings_save(); send_setting(key); return;
+    }
+    else if (type == NUMBER_COMMAND && key == KEY_CLOCK_LEVEL && listed(key)) {   /* a level of its own: auto off, or it moves */
+        display_level(num > 0 ? (int)lroundf(num > 100 ? 100 : num) : 0);
+        settings_save(); send_setting(KEY_CLOCK_AUTO); send_setting(key); return;
+    }
+    else if (type == SWITCH_COMMAND && key == KEY_CLOCK_TIMERS && listed(key)) {
+        display_timers(on); settings_save(); send_setting(key); return;
+    }
+    else if (type == SWITCH_COMMAND && key == KEY_CLOCK_AUTO && listed(key)) {
+        display_auto(on); settings_save(); send_setting(key); return;
+    }
+    else if (type == SWITCH_COMMAND && key == KEY_CLOCK_12H && listed(key)) {
+        display_12h(on); settings_save(); send_setting(key); return;
+    }
+    else if (type == SELECT_COMMAND && key == KEY_CLOCK_MODE && listed(key)) {
+        int m = 0; while (m < 2 && strcmp(clock_face_names[m], opt)) m++;
+        if (m < 2) { display_mode(m); settings_save(); }
+        else log_private("clock display: Home Assistant picked an unknown face \"%s\", ignored", opt);
+        send_setting(key); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_SCR_AUTO && listed(key)) {                  /* saved, shown: settings.c */
         char e[80]; settings_set("screen_brightness_auto", on ? "on" : "off", e, sizeof e); return;
@@ -2022,7 +2109,10 @@ static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000;
 static void start_run(unsigned audio_bytes, const char *phrase, const char *id)
 {
     PB(b, 160);
+    if (reply_run == REPLY_OPEN) reply_run = REPLY_REPLACED;
     tts_expected = 0; tts_url[0] = 0; if (cancelled) cancelled = 2;
+    if (!run_seen) runs_left++;
+    run_seen = 0; left_until = 0;
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
     pb_uint(&b, 3, stt_run ? 1 : 3);                    /* flags: USE_VAD, plus USE_WAKE_WORD when detection is remote (not for a follow-up) */
@@ -2057,6 +2147,7 @@ static void audio(const void *pcm, size_t len)
 
 static void stop(void)
 {
+    left_until = 0;
     PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a);        /* end of audio */
     send_va(VA_REQUEST, NULL);                                 /* start = false */
 }
@@ -2067,6 +2158,7 @@ static void end_audio(void) { PB(a, 8); pb_uint(&a, 2, 1); send_va(VA_AUDIO, &a)
 
 static void cancel(void)
 {
+    left_until = 0;
     send_va(VA_REQUEST, NULL);                                 /* start = false: abort */
     cancelled = 1;
     /* A streamed reply can be on its way already (tool calls can follow its first words).  The fetch may be waiting on
@@ -2110,6 +2202,24 @@ static void mute_changed(int muted) { (void)muted; send_setting(KEY_MUTE); setti
 static void wake_event(const char *event);
 /* lock held.  What came of a wake word, as Home Assistant said it: its event, and onto the run's wake word's clip (core_wake_clip_outcome) */
 static void wake_result(const char *event) { core_wake_clip_outcome(event); wake_event(event); }
+static void run_ended(void)                                 /* lock held: Home Assistant ended the current run */
+{
+    if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
+    else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
+}
+
+/* Lock held, every 200 ms (main.c).  No RUN_START followed a RUN_END taken for a left run's (runs_left): it was the
+ * current run's, which ends now.  Should its RUN_START come yet (a Home Assistant slower than that), it is a cancelled
+ * run's: dropped, and still counted as one left (run_seen 0) */
+static void tick(void)
+{
+    if (!left_until || now_ms() < left_until) return;
+    left_until = 0;
+    if (!core_run_open()) return;
+    cancelled = 1;
+    run_ended();
+}
+
 static void on_event(const unsigned char *p, const unsigned char *end)
 {
     struct pbf f, g; unsigned type = 0; char key[48], val[1024], text[512] = "", said[1024] = "", code[48] = ""; int cont = 0, stream_now = 0;
@@ -2128,11 +2238,23 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         }
     }
     { size_t tl = strlen(text); if (tl && text[tl - 1] == ' ') text[tl - 1] = 0; }     /* (the last value's space: the log's length is the text's) */
+    if (reply_run == REPLY_REPLACED) {
+        if (type == EV_RUN_END) error_ended = 0;        /* (the replaced run's, had it failed before) */
+        if (type == EV_RUN_END || type == EV_RUN_START) reply_run = REPLY_NONE;
+        if (type != EV_RUN_START) return;
+    }
+    if (type == EV_RUN_START || type == EV_RUN_END) reply_run = REPLY_NONE;     /* (a cancelled run's end too, dropped below) */
+    if (type == EV_RUN_START) run_seen = 1;             /* (also a cancelled run's, dropped below: not outstanding any more) */
     /* Home Assistant may still report the aborted run (what was on the way: intent, TTS, end).  An error after a new
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
-    if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
+    if (type == EV_RUN_START || type == EV_ERROR) { cancelled = 0; left_until = 0; }
     if (type == EV_RUN_START) error_ended = tts_streamed = 0;
+    else if (type == EV_RUN_END && run_seen && runs_left) {       /* the run left (or not: tick) */
+        runs_left--; run_seen = 0; cancelled = 2; left_until = now_ms() + LEFT_WAIT_MS; return;
+    }
+    else if (run_seen && runs_left && type == EV_STT_START) return;     /* whose is not known yet; ours listens already */
+    else if (type != EV_STT_START && type != EV_WAKE_START && type != EV_VAD_START) { run_seen = 1; runs_left = 0; }
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
      * speaks, and one listens beside each reply (main.c wake_listen): there the request starts at the wake word.  A
@@ -2158,7 +2280,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         /* fall through */
     case EV_TTS_END:
         if (!tts_expected && !tts_streamed && tts_url[0]) {
-            tts_expected = 1; core_mic_off();
+            tts_expected = 1; reply_run = REPLY_OPEN; core_mic_off();
             /* Busy: leave it to TTS_END if the other media has finished by then */
             if (media_start("", tts_url, 1, 0, 1, 0) == 0) {
                 tts_streamed = type == EV_INTENT_PROGRESS;
@@ -2171,8 +2293,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
         break;
     case EV_RUN_END:
         if (error_ended) { error_ended = 0; break; }
-        if (!tts_expected && core_state() != SPEAKING) core_pipeline_finish();
-        else { core_wake_run_ended(1); core_run_over(); }       /* the reply's run, or one beside it that only listened */
+        run_ended();
         break;
     case EV_WAKE_REJECTED:
         /* Home Assistant's wake word check (voice_support) refused the word whose audio opened the run: not a request,
@@ -2394,6 +2515,9 @@ static void send_all_settings(void)
         send_setting(KEY_BT_OUT_SEARCH); send_setting(KEY_BT_OUT); send_setting(KEY_BT_OUT_STATUS); send_setting(KEY_BT_OUT_DELAY);
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
         send_setting(KEY_WIFI_SIGNAL);
+        send_setting(KEY_CLOCK_ON); send_setting(KEY_CLOCK_LEVEL);
+        send_setting(KEY_CLOCK_MODE); send_setting(KEY_CLOCK_TIMERS); send_setting(KEY_CLOCK_AUTO);
+        send_setting(KEY_CLOCK_12H);
         for (int k = KEY_ULTRASOUND_MOTION; k <= KEY_ULTRASOUND_SENS; k++) send_setting(k);
         send_setting(KEY_AMBIENT_TEMP); send_setting(KEY_AUDIO_JACK);
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
@@ -2561,6 +2685,11 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
             break;
         }
         free(lines);
+        if (key == KEY_CLOCK_SHOW && listed(KEY_CLOCK_SHOW)) {           /* text for a moment or for good (display.c) */
+            char e[120];
+            if (display_show(args[0], ints[1], e, sizeof e)) fprintf(stderr, "clock display: %s\n", e);     /* (says where, not the text) */
+            break;
+        }
         if (key == KEY_RING_LEDS && listed(KEY_RING_LEDS)) { ring_leds_from(colors, nc); break; }
         /* a plugin's action (4.10): from Home Assistant itself, the keyed link, as Drop In's */
         if (PLUGIN_KEY(key)) {
@@ -2606,7 +2735,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
          * still sends for it is dropped (cancelled: until the next run's RUN_START), a reply not begun too (one that plays
          * goes on, as before).  One request lost, not two.  With no run open nothing goes out and nothing is dropped:
          * an idle unsubscribe leaves the next run's events alone (they need not open with a RUN_START) */
-        if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; core_link(1, 0); if (open) cancelled = 1; }
+        if (!sub) { int open = core_run_open(); tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; core_link(1, 0); if (open) cancelled = 1; }
         va_fd = sub ? reply_fd : -1;
         va_wake_audio = sub && (flags & SUB_WAKE_WORD_AUDIO) && core_local_wake;
         if (sub) core_link(1, 1);
@@ -2772,7 +2901,7 @@ done:
     }
     memset(&clients[slot].tx, 0, sizeof clients[slot].tx); memset(&clients[slot].rx, 0, sizeof clients[slot].rx);
     for (int i = 0; i < MAX_CLIENTS; i++) n += clients[i].fd >= 0;
-    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; core_link(n > 0, 0); }
+    if (va_fd == fd) { va_fd = -1; va_wake_audio = 0; tts_expected = tts_streamed = 0; reply_run = REPLY_NONE; runs_left = 0; run_seen = 1; left_until = 0; core_link(n > 0, 0); }
     else if (!n) core_link(0, 0);
     pthread_mutex_unlock(&core_lock);
     out_close(q);                       /* before serve_thread closes fd: the writer must not write to a reused number */
@@ -2926,4 +3055,4 @@ const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, s
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
                                      plugin_entity, music_changed, phone_changed, keyed, peers, key_refused, start_wake,
-                                     wake_audio_wanted };
+                                     wake_audio_wanted, tick };
