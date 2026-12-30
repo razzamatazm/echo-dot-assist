@@ -2,6 +2,19 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-30 — Bluetooth: a missed answer no longer holds up connecting
+
+- **An Echo that calls a phone or a Bluetooth speaker could miss the answer if it was busy at that very moment.** It then
+  called no phone for 15 seconds, or showed the speaker as "connecting" and did not try again. Found by our tests; nobody
+  has reported it.
+
+## 2026-12-30 — Echo Shows: the date in a language of its own
+
+- **New setting "Date language"** (settings page, Screen › When idle): the language the screen writes the date in, apart
+  from "Language you speak". So the wake word can go by Spanish sounds, say, while the date is in Portuguese. The
+  default, "Same as Language you speak", leaves everything as it was. Suggested by giggio (issue #496), made by
+  sergiobuilds (#501).
+
 ## 2026-12-30 — A guided setup for the Echo 4
 
 - **`scripts/setup.sh laser` goes through the whole install of an Echo 4 with you**, on Linux: gamer-firebreak and its USB
@@ -12,6 +25,13 @@ What changed for people using the Echo, newest first. Details and measurements a
   with real amounts of data, and on the Echo 4 says when another Fire OS build is in the way, with the command that helps.
   A backup that broke off no longer blocks the next try; it is moved aside. It also offers to keep the PC from putting USB
   devices to sleep until it restarts.
+
+## 2026-12-30 — Kiosk Satellite's microphone on the Echo Show 5 and Echo Show 8
+
+- **An app plugin that talks, such as a doorbell's two-way talk, should now get the microphone on the Echo Show 5 (1st
+  and 2nd gen) and Echo Show 8 (1st gen)** while "Kiosk Satellite microphone" is on (issue #492). Until now Android
+  refused it there as long as the Echo listened for the wake word. Pick "Voice communication" in the plugin. This has not
+  been tried on an Echo yet: please say in the issue how it went. The Echo Show 8 (2nd gen) works as before.
 
 ## 2026-12-30 — A guided setup for the Echo Dot 5 with clock
 

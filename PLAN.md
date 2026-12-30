@@ -4881,6 +4881,14 @@ Run in this order. Each step says what it proves.
       the clock 59.3 s later, not at once; the drawer 60 s while out, held again closed; a paused music page dark 60 s
       after the last touch.  `service call power 12` answers `00000000 00000001` / `00000000` there, and a
       userActivity leaves a dark screen asleep.
+- [~] Echo Show: the date's language apart from the one spoken (2026-12-30, issue #496, PR #501).  Setting
+      `date_language` ("Date language", Screen > When idle; auto = as `speech_language`): screen.c's `lg` takes it
+      before `core_speech_language`; the aligner never reads it.  Its choices are lang.c's languages: no Japanese (no
+      kanji in Roboto).  Why: Portuguese has no aligner sounds (build.sh: MFA's model is a 2.0 one), and the reporter's
+      "Alexa" is found with Spanish ones (3 recordings: -90 to +100 ms of Pryon's end, with English ones about
+      -1170 ms), so "Language you speak" stood on Spanish and the date with it.  Checked on the PC:
+      `fake_screen_words.py`.  Open: seen on an Echo; whether Spanish sounds should be Portuguese's default (more
+      voices needed).
 - [~] Echo Show: the idle screen by Wi-Fi motion (2026-11-15, asked for: idle only after X minutes without motion,
       the screen on again when someone moves).  Settings `screen_motion_keep` ("Motion keeps the screen on") and
       `screen_motion_wake` ("Motion wakes the screen"), both off, in screen.c, listed where `wifimotion_present`, the
@@ -5087,9 +5095,17 @@ Run in this order. Each step says what it proves.
       The plugin's default "Automatic" tries CAMCORDER first and keeps what opens, so it fails here.  Done: setting
       `kiosk_mic` (settings.c, off by default, page only, not exported); main.sh `kiosk_perm`/`kiosk_perm_sync`
       grant or revoke RECORD_AUDIO from state/config (revoking ends the app).  Not done: the mechanism behind the
-      silent sources; the same on crown and checkers (Android 7.1.2, where audio_android.c's header expects a newer
-      recorder to take the input from an older one); the Voice pipeline's level and noise (a recording from
-      VOICE_COMMUNICATION next to hassmic's).
+      silent sources; the same on crown, cronos and checkers (Android 7.1.2: next entry); the Voice
+      pipeline's level and noise (a recording from VOICE_COMMUNICATION next to hassmic's).
+- [~] Kiosk Satellite's microphone on Android 7.1 (2026-12-30, issue #492, PR #504): on cronos a doorbell plugin's
+      VOICE_COMMUNICATION recorder never started (`AudioRecord: start() status -38`), refused by Fire OS's policy beside
+      hassmic's VOICE_RECOGNITION (startInput_fosExt_allowMultipleInputStreams, read in checkers' library; cronos' is
+      the same file, crown's differs in 16 bytes).  hassmic records on HOTWORD while `kiosk_mic` is on
+      (audio_android.c `hot_wanted`), not on athena, where the app records beside VOICE_RECOGNITION (above).  From the
+      firmware only: open, on a cronos, the plugin's talk with the wake word beside it, and the wake word on HOTWORD
+      over days.  A call of hassmic's own while the app records takes the assistant's microphone (`callmic_open`).
+      Where HOTWORD fails for the moment it is never given up while `kiosk_mic` is on: again after 10 s, from the third
+      failure in a row on after 20 s doubling to 10 min, at once where VOICE_RECOGNITION delivers nothing (the app records).
 - [x] Kiosk Satellite review fixes (2026-11-01, PR #76): `app/AmazonWebView` stays on checkers and cronos (the only provider;
       checkers had none); `kiosk_tick` replaces once-per-boot: install, reinstall and an ended app handled within 10 s
       (`mResumedActivity` is hassmic-home), one open a minute; `kiosk_camera` (off); `board.kiosk` instead of the band for the
@@ -5544,6 +5560,32 @@ Run in this order. Each step says what it proves.
       and `hassmic-host-screen` (one cc over ~100 files was 42 s each, one file after another; `make -j4 host-tests`
       22.6 s, binaries byte for byte the old ones), and `ci-root/` in the Actions cache per runner image (apt 15 s at
       the median, 242 s at worst).  act: both the miss and the hit (no apt, the build against `ci-root/` alone).
+
+- [x] CI's reruns (2026-12-30).  27 failed jobs in the runs of 2026-12-25 to 30, read one by one; the tests, not
+      hassmic, but for `bt-reconnect` below.  Fixed on main before: wake-sound-auto (3), plugin_broker's worker, plugins-community's login, two of
+      unit-ringlive's.  Pull requests' own, fixed there or not seen on main: setup_firebreak (2), plugins-sync (2),
+      dropin, esphome-timers.  The rest, each fixed in its check: `ring-live` counted kicks at 80
+      where their tops, by the frames' phase against the beat, begin just under it (twice; now a rise over 60 after a
+      fall under 30); `ring-live-acs` asked for the light's colour where the design's was meant (FF3700, not FF3800:
+      it passed on the picture before and failed when the design was quick); `plugins-net` wrote twelve values while
+      its bucket got one back a second (now until one is refused); `hfp` connected before the port was open;
+      `zigbee` took the last run's socket for the new one's, and its failure then hung for 300 s on zigpy's database
+      thread; `arbitration` read a log line that came after what it waited for; `web`'s press came at the very end of
+      the quiet time it was to extend; `arb-ringstop`'s limits had no room for a late datagram; unit-display looked
+      right after a minute changed or before the dot; unit-ringlive's fade and unit-ring_band's second frame had fixed
+      times.  unit-http's `localhost.` is the system resolver's to
+      answer, and once it did not (asked again now).  Common to several: CI's `/tmp` is a disk, a PC's often a tmpfs, so files synced one after another cost
+      seconds there only: a tmpfs in CI too now.  unit's timed tests run after the compiling ones.  One 503 from
+      GitHub as setup-uv read its versions: `.github/actions/uv` asks up to three times.  Not explained: sendspin-9's
+      drift +72.7 ppm where -15 is usual (once, 2026-12-25), and unit-ring_band's failure did not come back with
+      syncs slowed to 0.6 s; if it does with the 20 s frame, look at `rd_apply`.
+      `bt-reconnect` failed once here with twelve tests at a time, and that was hassmic's own (`a2dp.c`): `src_paging`
+      was set after `hci_cmd` had returned, which handles what arrives with the command's status, so a page's end read
+      in the same go was missed and nothing was paged for `PAGE_MS` (15 s).  The speaker's `out.paging` was the same
+      with no time limit at all, the cancel's `src_cancelled` too; all three are set before the command now.  The test
+      sends status and end in one write (failed every time before), for the speaker and the cancel too.  Review found two things
+      that order brought: a page that had ended by itself as the cancel went out passed for a cancelled one (now by its
+      status, 0x02), and a speaker connecting by itself as it was paged was secured at once in place of after 1.5 s.
 
 ## Cannoli local port — 2026-11-13
 
