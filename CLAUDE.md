@@ -90,6 +90,7 @@ aioesphomeapi, wyoming, aiosendspin, noiseprotocol, aiohttp):
                                              # (ZIGBEED=<binary> tries another build)
 .venv/bin/python tests/fake_zigbee_rejoin.py  # sleepy devices that rejoin without the network key (scripted frame by frame): the
                                              # response, then the key, each at its poll; coordinator and router
+.venv/bin/python tests/fake_instance.py       # a second hassmic on one state folder ends with 75, --version, main.sh's loop
 .venv/bin/python tests/fake_log_detail.py     # the log's detail off again by itself (settings.c settings_log_tick):
                                              # this boot's deadline, another boot's by the wall clock, none, no clock
 .venv/bin/python tests/fake_ha_end.py         # the end of a request heard on the Echo (micend.c): a talker, dishes as loud
@@ -774,7 +775,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   where `board.sco` says (`sco_play`/`sco_cap`: PCM devices by name, found in /proc/asound/pcm as MediaTek's HAL does,
   `make unit-scoaudio`; `sco_route` controls, `bt_sco_cmd` the chip's PCM setup after every
   reset, MT7668: 0xfc72 03 10 00 4a), raw ALSA ioctls at 8 kHz (`pcm`: cannoli, donut, checkers; from the firmware
-  only, never run: cronos, crown, athena, cupcake: its bootloader, not its device tree, muxes the 2nd I2S), or biscuit's (and radar's, from the firmware)
+  only, never run: cronos, crown, athena (I2S3 out / I2S0 in, not its HAL's VOIP_Call_BT_*: issue #476), cupcake: its bootloader, not its device tree, muxes the 2nd I2S), or biscuit's (and radar's, from the firmware)
   BTCVSD `/dev/ebc` with the air's CVSD coded in `cvsd.c` (`ebc`; device.conf group media; the device closed by the
   last of its two threads: a free under a blocked write was a kernel oops and a reboot), or H4 type 3 on the PC
   (`hci`, `HASSMIC_SCO=hci`; `audio_sco_native()` 0 in audio_file.c).  Probes: `src/tools/scoprobe.c` (a
@@ -796,6 +797,11 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   applies the switches before the first lines (`settings_log_early`).  Tests set
   `HASSMIC_LOG_TOPICS=all` (tests/run.py, esphome_common.py, webclient.py, arbecho.py, the Makefile); a new test file
   that starts hassmic and reads detail lines without those helpers sets it too.
+- **One instance** (`instance.c`, issue #507): a record lock (fcntl) on `state/running`, taken in `main()` before anything is
+  touched (not for `-S`, `-G`, `-T`, `--version`); nothing else may open that file (the first close lets go of the lock).  A second
+  one waits 5 s, then exits `INSTANCE_EXIT` 75: `main.sh` tries again in 10 s, never a fast exit.  A holder stuck in the
+  kernel is passed over: root judges (`hm_look`, /proc is hidepid=2) and names it in `HASSMIC_STUCK` to the next start.  No satellite as
+  uid 0 (but with `HASSMIC_STATE` set: tests).  `make unit-instance`, `tests/fake_instance.py`.  `-V` is "leave the volume alone".
 - **State files** (`statefile.c`, issue #46): every file hassmic keeps or hands to root is written through
   `statefile_open`/`_commit` or `statefile_write` (temp file, fsync, rename, fsync of the folder): `/data` is ext4,
   a rename without them can reach the flash before the data, and a hard reset left empty files (#36). New writers too.

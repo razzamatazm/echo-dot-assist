@@ -2,6 +2,27 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-31 — Phone calls over Bluetooth on the Echo Show 8 (2nd gen)
+
+- **An answered call played only garbled noise on the Echo Show 8 2nd gen** (issue #476). hassmic used a sound connection
+  that, going by the Echo's firmware, does not lead to its Bluetooth chip; it now uses the one that should. Not tried on
+  an Echo yet. Reported by Gusmao021.
+
+## 2026-12-31 — Only one hassmic at a time
+
+- **A second hassmic started by hand no longer breaks the one that runs** (issue #507). Two at once took the microphone, the
+  network ports and Bluetooth from each other, and the Echo heard nothing. The second one now ends and says which one is
+  running.
+- **`hassmic --version` prints the version.** `-V` looks as if it did, but it starts a satellite that leaves the volume alone.
+
+## 2026-12-31 — Phone calls by a plugin on the Echo Dot 2 and Echo 2
+
+- **A call answered at an Echo Dot 2 with the Phone (SIP) plugin kept ringing at the caller, and calls out did not go
+  out** (issue #508). A part of Amazon's Linux kernel that looks into phone traffic threw the Echo's answer away. It is now
+  switched off. The Echo 2 has the same part. **Restart the Echo once after this update**: a connection to the phone
+  system that already stands keeps the old behaviour. Found by m411b's tests; a real call with this version has not
+  been tried yet.
+
 ## 2026-12-30 — Bluetooth: a missed answer no longer holds up connecting
 
 - **An Echo that calls a phone or a Bluetooth speaker could miss the answer if it was busy at that very moment.** It then
